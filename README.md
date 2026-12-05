@@ -7,7 +7,7 @@
 MCP-сервер для Claude: расходы голосом и по фото чека с телефона, бюджет и плановые платежи — под своим аккаунтом.
 
 Стек: Rust 2024, Axum 0.8, Askama 0.16, sqlx 0.8 (PostgreSQL), Tailwind CSS 3, htmx 2, utoipa (Swagger),
-`openidconnect` (вход через Rauthy 0.37). Архитектура — эталон `rust-hex-api` v2: Cargo workspace, одна фича = один
+`openidconnect` (вход через Rauthy 0.38). Архитектура — эталон `rust-hex-api` v2: Cargo workspace, одна фича = один
 крейт, порты и адаптеры, связки в `crates/app/src/wiring`.
 
 Что сделано по ТЗ v3 (разделы 9–13) и что осталось — [docs/tz-v3.md](docs/tz-v3.md).

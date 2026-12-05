@@ -30,7 +30,7 @@ services:
       retries: 20
 
   rauthy:
-    image: ghcr.io/sebadob/rauthy:0.37.1
+    image: ghcr.io/sebadob/rauthy:0.38.0
     restart: unless-stopped
     depends_on:
       db:
@@ -58,7 +58,7 @@ services:
       HQL_NODE_ID: "1"
       HQL_SECRET_RAFT: ${RAUTHY_SECRET_RAFT:-dev-only-raft-secret-0123456789}
       HQL_SECRET_API: ${RAUTHY_SECRET_API:-dev-only-api-secret-0123456789x}
-      # Ключ шифрования: `podman run --rm --entrypoint /app/rauthy ghcr.io/sebadob/rauthy:0.37.1 generate-enc-key`
+      # Ключ шифрования: `podman run --rm --entrypoint /app/rauthy ghcr.io/sebadob/rauthy:0.38.0 generate-enc-key`
       ENC_KEYS: ${RAUTHY_ENC_KEYS:-dev-2026/wynhNpSS5pN9HE/Jh88sg2HIrfa+cRjM6sSCU93fJio=}
       ENC_KEY_ACTIVE: ${RAUTHY_ENC_KEY_ACTIVE:-dev-2026}
       BOOTSTRAP_ADMIN_EMAIL: ${RAUTHY_ADMIN_EMAIL:-admin@localhost}
@@ -77,7 +77,7 @@ services:
       SMTP_FROM: ${SMTP_FROM:-Семейный бюджет <no-reply@localhost>}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      # Языки страниц Rauthy: тайского в Rauthy 0.37 нет (см. deploy/rauthy/README.md).
+      # Языки страниц Rauthy: тайского в Rauthy 0.38 нет (см. deploy/rauthy/README.md).
       FILTER_LANG_COMMON: "en\nru"
     volumes:
       - rauthy-data:/app/data

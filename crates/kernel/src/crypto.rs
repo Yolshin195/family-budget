@@ -4,8 +4,8 @@
 //! - CSRF-токен и подписанные cookie — HMAC от секрета приложения ([`Signer`]).
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use hmac::{Hmac, Mac};
-use rand::RngCore;
+use hmac::{Hmac, KeyInit, Mac};
+use rand::TryRng;
 use sha2::{Digest, Sha256};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -13,7 +13,7 @@ type HmacSha256 = Hmac<Sha256>;
 /// `bytes` случайных байт (CSPRNG ОС) в base64url без паддинга.
 pub fn random_token(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
-    rand::rngs::OsRng.fill_bytes(&mut buf);
+    rand::rngs::SysRng.try_fill_bytes(&mut buf).expect("CSPRNG ОС недоступен");
     URL_SAFE_NO_PAD.encode(buf)
 }
 

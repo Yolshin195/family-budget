@@ -74,6 +74,7 @@
 | 52 | Индексы | `planning/migrations/…create_fb_plans.up.sql:27`; `transactions/adapters/postgres.rs:358` | У `fb_plan_skips` нет индекса по `project_id`; `count_first` сканирует все транзакции | S | Индексы |
 | 53 | Демо-данные | `app/src/seed.rs:38-95`; `main.rs:97-110` | Демо ищется по названию «Семья»; сброс без транзакции, по таймеру от старта; `dec()` превращает опечатку в 0 | M | Флаг `demo`, сброс по расписанию с advisory-lock |
 | 54 | Невыполненное по ТЗ | `docs/tz-v3.md:80-135`; `site/content/ideas/` | Выход без `id_token_hint`, нет тайского в Rauthy, GitHub/Facebook не проверены (README их обещает), Lighthouse/ASVS не проводились, в MCP нет удаления | L | Завести задачи, README — к проверенному |
+| 55 | Даты: chrono | все фичи, `kernel`; `deny.toml` (RUSTSEC-2026-0543) | chrono больше не сопровождается (декабрь 2026): исправлений не будет, cargo deny держится на исключении. chrono тянут и sqlx, utoipa, openidconnect | L | Перейти на jiff (проверить поддержку в sqlx и utoipa), убрать исключение; пересмотреть 2027-03 |
 
 ## Что делать в первую очередь
 
