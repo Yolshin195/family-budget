@@ -74,6 +74,26 @@ make restart
 - Резервные копии: `make backup` по cron ежедневно (age-шифрование; хранятся три копии: свежая, 1–6 и 7–12 дней
   назад), `make restore-check` раз в месяц.
 
+### TLS-сертификат
+
+Caddy на сервере сам получает и продлевает сертификаты Let's Encrypt: в Caddyfile нет `tls`, ключей и
+сертификатов, тип ключа и цепочку выбирают Caddy и Let's Encrypt. Версия Caddy закреплена и обновляется только
+через PR от Renovate ([docs/deploy-vds.md](docs/deploy-vds.md), шаг 5). Цепочка сертификата: кому выдан, издатель,
+тип ключа и срок каждого звена (нужен только `openssl`; работает и на macOS):
+
+```bash
+scripts/check-cert.sh family-budget-555.ru
+```
+
+Ожидаемо: у звена `[0]` ключ `ECDSA prime256v1 (256 бит)`, издатель — `O = Let's Encrypt, CN = E…` (E5–E9 —
+промежуточные ECDSA). `RSA` у звена `[0]` и издатель `CN = R…` — скорее всего, в Caddyfile появился `key_type`
+или свой сертификат. Без скрипта — то же для сертификата сайта одной командой:
+
+```bash
+openssl s_client -connect family-budget-555.ru:443 -servername family-budget-555.ru </dev/null 2>/dev/null \
+  | openssl x509 -noout -subject -issuer -enddate -text | grep -E '^(subject|issuer|notAfter)|Public Key Algorithm|ASN1 OID|Public-Key'
+```
+
 ### Готовый образ (GitHub Container Registry)
 
 Пуш в `main`, меняющий код или сборку (`crates/`, `Cargo.toml`, `Cargo.lock`, `Dockerfile`), собирает образ для
