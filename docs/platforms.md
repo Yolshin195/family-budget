@@ -64,13 +64,13 @@
 flowchart TB
   subgraph code["Одна кодовая база"]
     direction LR
-    ui["client/ui<br/>экраны Dioxus, ru/en/th"]
+    ui["client/ui<br/>экраны Dioxus, ru/en/th<br/>данные — props/JSON"]
     core["core<br/>kernel-core + features/*:<br/>domain, service, ports"]
     store["Адаптер sqlite<br/>одна схема + outbox"]
     ui --> core --> store
   end
 
-  subgraph clients["Клиентские сборки: 4, Telegram — позже"]
+  subgraph clients["Клиентские сборки: 4, Telegram и MCP App — позже"]
     web["Веб PWA<br/>WASM, core в Web Worker<br/>SQLite: sqlite-wasm + OPFS"]
     ios["iOS<br/>SQLite-файл, SQLCipher"]
     android["Android<br/>SQLite-файл, SQLCipher"]
@@ -80,7 +80,12 @@ flowchart TB
 
   code -. "собирается в" .-> web & ios & android & desktop & tg
 
-  claude["Claude<br/>claude.ai, телефон"]
+  subgraph chat["Чат Claude — claude.ai, телефон"]
+    claude["Claude<br/>бюджет разговором"]
+    mcpapp["MCP App — позже<br/>client/mcp-app: Dioxus WASM,<br/>один HTML, ресурс ui://<br/>в iframe чата: дашборд бюджета"]
+  end
+
+  ui -. "только экраны,<br/>без core и базы" .-> mcpapp
   shortcuts["Быстрые команды<br/>SMS банка, Apple Pay"]
   bot["Telegram-бот — позже"]
   visitor["Посетитель<br/>лендинг, гайды, SEO"]
@@ -96,7 +101,8 @@ flowchart TB
 
   web & ios & android & desktop -->|"только по подписке:<br/>push outbox · pull after seq"| caddy
   tg -->|"REST /api, initData"| caddy
-  claude -->|"MCP"| caddy
+  claude -->|"MCP: инструменты"| caddy
+  app -. "ресурс ui:// +<br/>JSON из инструментов" .-> mcpapp
   shortcuts -->|"REST /api/inbox"| caddy
   bot -->|"webhook"| caddy
   visitor -->|"страницы Askama"| caddy
@@ -112,7 +118,8 @@ flowchart TB
   сейчас (`docs/deploy-vds.md`). Отдельного процесса Dioxus нет: WASM-сборка — статические файлы, их отдаёт
   `family-budget`.
 - **Клиентских сборок 4:** веб (PWA), iOS, Android, десктоп — из одной кодовой базы `client/ui` + `core`, у
-  каждой своя SQLite и `outbox`. Пятая — Telegram Mini App, позже, из той же веб-сборки.
+  каждой своя SQLite и `outbox`. Позже — Telegram Mini App из той же веб-сборки и MCP App (`client/mcp-app`) —
+  экраны `client/ui` в чате Claude, без локальной базы.
 - **Синхронизация — только по подписке:** клиент отправляет `outbox` (`POST /api/sync/push`) и забирает чужие
   изменения после последней метки (`GET /api/sync/pull?after=<seq>`). Без подписки устройство работает само по
   себе, сервер его данных не видит.
@@ -155,6 +162,7 @@ flowchart LR
 | iOS, Android | процесс приложения | SQLite-файл | Keychain / Keystore |
 | Десктоп | процесс приложения | SQLite-файл | системное хранилище ключей |
 | Telegram Mini App (позже) | — | **нет** | — |
+| MCP App в чате Claude (позже) | — | **нет**, данные из инструментов MCP | — |
 
 - **Сборка `client/web`** — Dioxus под `wasm32-unknown-unknown`, PWA: manifest, service worker, установка на
   экран «Домой». После первой загрузки открывается и работает без сети.
@@ -183,6 +191,26 @@ flowchart LR
 через REST `/api` сервера (`api-client`). Вход по `initData`, подпись проверяет сервер (раздел 11.2).
 Статические файлы отдаёт сервер.
 
+#### MCP App: экран в ответ на разговор (позже)
+
+Цель — человек составляет бюджет просто разговором с Claude, а в ответ получает готовый экран, например
+дашборд бюджета, прямо в чате. Для этого экраны `client/ui` переиспользуются в MCP App: инструмент MCP на
+сервере возвращает данные и ссылку на ресурс `ui://`, клиент Claude показывает этот HTML в iframe чата и
+передаёт ему результат инструмента.
+
+- **Сборка `client/mcp-app`** — тонкая оболочка: Dioxus WASM, собранный в один HTML-бандл, который отдаёт MCP
+  сервера как ресурс `ui://`. Ни `core`, ни локальной базы, ни Worker в ней нет: данные приходят из
+  инструментов MCP на сервере (те же, что сейчас: `get_budget`, `get_balances` и другие), действия уходят
+  обратно вызовами инструментов через клиент Claude — с теми же правами, что у MCP.
+- Протокол MCP Apps и CSP клиентов Claude для WASM (`'wasm-unsafe-eval'`, встраивание WASM в HTML) сверить с
+  актуальной спецификацией перед началом работ.
+
+**Требование к `client/ui` (с первого экрана):** экранные компоненты получают данные через props —
+сериализуемые DTO, которые приходят и как JSON, — а действия отдают колбэками. К локальной базе, Web Worker и
+`api-client` компоненты напрямую не обращаются: это делает только оболочка (`client/web`, `mobile`, `desktop`,
+`telegram`, `mcp-app`) через свой контекст данных. Тогда один и тот же экран работает в приложении, в Mini App
+и в чате Claude.
+
 #### Почему без SSR и без отдельного процесса Dioxus
 
 - Данные лежат на устройстве: сервер их не видит и нарисовать экран с ними не может.
@@ -202,9 +230,9 @@ flowchart LR
 | Сервис входа | 1, Docker | Rauthy, позже свой (`docs/id-service-prompt.md`) |
 | Postgres | 1, Docker | базы `family_budget` и Rauthy |
 | Caddy | на хосте | HTTPS и обратный прокси |
-| Клиентские сборки | 4 (+1 позже) | веб (PWA), iPhone, Android, компьютер; в компьютерном — подкоманда `family-budget mcp` (stdio); позже Telegram Mini App из веб-сборки |
+| Клиентские сборки | 4 (+2 позже) | веб (PWA), iPhone, Android, компьютер; в компьютерном — подкоманда `family-budget mcp` (stdio); позже Telegram Mini App из веб-сборки и MCP App (`client/mcp-app`, HTML-ресурс `ui://` от MCP сервера) |
 
-**Итого:** на сервере 3 процесса (в Docker), клиентских сборок 4, Telegram Mini App — позже.
+**Итого:** на сервере 3 процесса (в Docker), клиентских сборок 4, Telegram Mini App и MCP App — позже.
 
 **Решение:** сервер на сервисы не делим. Двойная запись держится на одной транзакции БД (операция, проводки,
 лента изменений, журнал), права — один слой `Actor`; масштаб семейный. Модульность уже есть: фичи — крейты,
@@ -235,6 +263,7 @@ client/
   ui/                 общие страницы и компоненты Dioxus
   web/                оболочка веба: PWA, core в Web Worker, SQLite (sqlite-wasm + OPFS)
   telegram/           оболочка Mini App (позже): веб-сборка, данные через api-client
+  mcp-app/            оболочка MCP App (позже): один HTML-бандл, ресурс ui://, данные из инструментов MCP
   mobile/             оболочка iPhone/Android + ios/, android/ (Swift/Kotlin-мостики)
   desktop/            оболочка компьютера + локальный MCP
 ```
@@ -524,6 +553,8 @@ Apple Pay   → автоматизация «Транзакция» (Кошел�
 ### 11.3. Оболочки клиентов
 
 Страницы `client/ui` не знают, где запущены: оболочка кладёт в контекст Dioxus свои реализации.
+Сами экранные компоненты
+получают данные через props, а не из контекста (требование к `client/ui`, раздел 3.2).
 
 | Контекст | web | telegram | mobile | desktop |
 | --- | --- | --- | --- | --- |
