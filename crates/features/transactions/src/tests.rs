@@ -20,9 +20,9 @@ use crate::domain::{AccountCurrency, Description, Draft, ItemDraft, ItemsDraft, 
 use crate::dto::{ExternalRefInput, ItemInput, LineDto, ListQuery, TransactionInput, TranslationInput};
 use crate::ports::{
     AccountInfo, AccountsLookup, BudgetView, CategoriesLookup, CategoryInfo, CategoryLimit, CategoryRef, Deps,
-    PeopleLookup, PersonInfo, PlaceInfo, PlacesLookup, PlanOccurrence, PlansLookup,
+    PeerProject, PeopleLookup, PersonInfo, PlaceInfo, PlacesLookup, PlanOccurrence, PlansLookup, ProjectsLookup,
 };
-use crate::service::TransactionService;
+use crate::service::{Actor, TransactionService};
 
 struct FakeAccounts;
 struct FakeCategories;
@@ -30,7 +30,7 @@ struct FakeCategories;
 #[async_trait::async_trait]
 impl AccountsLookup for FakeAccounts {
     async fn exists(&self, _p: Uuid, code: &str) -> AppResult<bool> {
-        Ok(matches!(code, "CARD" | "WISE" | "CASH" | "TINKOFF"))
+        Ok(matches!(code, "CARD" | "WISE" | "CASH" | "TINKOFF" | "RUB_CARD"))
     }
     async fn currencies(&self, _p: Uuid) -> AppResult<Vec<AccountCurrency>> {
         let a = |code: &str, currency: &str| AccountCurrency {
@@ -38,7 +38,14 @@ impl AccountsLookup for FakeAccounts {
             currency: currency.into(),
             minor_units: 2,
         };
-        Ok(vec![a("CARD", "THB"), a("CASH", "THB"), a("WISE", "USD"), a("TINKOFF", "RUB"), a("OLD", "THB")])
+        Ok(vec![
+            a("CARD", "THB"),
+            a("CASH", "THB"),
+            a("WISE", "USD"),
+            a("TINKOFF", "RUB"),
+            a("RUB_CARD", "RUB"),
+            a("OLD", "THB"),
+        ])
     }
     async fn choices(&self, _p: Uuid, _l: Lang) -> AppResult<Vec<Choice>> {
         Ok(vec![])
@@ -175,6 +182,26 @@ impl PeopleLookup for FakePeople {
     }
 }
 
+/// Проекты пользователя для перевода между проектами: VIEWER_ONLY — только просмотр, WITH_2FA — требует 2FA,
+/// NOT_MEMBER — не его; любой другой — его проект с правом записи.
+const VIEWER_ONLY: Uuid = Uuid::from_u128(102);
+const WITH_2FA: Uuid = Uuid::from_u128(103);
+const NOT_MEMBER: Uuid = Uuid::from_u128(104);
+
+struct FakeProjects;
+
+#[async_trait::async_trait]
+impl ProjectsLookup for FakeProjects {
+    async fn get(&self, _user: Uuid, project_id: Uuid) -> AppResult<Option<PeerProject>> {
+        Ok((project_id != NOT_MEMBER).then(|| PeerProject {
+            id: project_id,
+            name: "Второй".into(),
+            can_write: project_id != VIEWER_ONLY,
+            require_2fa: project_id == WITH_2FA,
+        }))
+    }
+}
+
 fn deps() -> Deps {
     Deps {
         accounts: Arc::new(FakeAccounts),
@@ -183,6 +210,7 @@ fn deps() -> Deps {
         plans: Arc::new(FakePlans),
         places: Arc::new(FakePlaces),
         people: Arc::new(FakePeople),
+        projects: Arc::new(FakeProjects),
     }
 }
 
@@ -1447,4 +1475,162 @@ fn external_refs_are_in_openapi() {
     assert!(schemas["TransactionInput"]["properties"]["external_ref"].is_object());
     assert!(schemas["TransactionDto"]["properties"]["external_refs"].is_object());
     assert!(doc["paths"]["/api/transactions"]["post"]["responses"]["200"].is_object(), "повтор — 200");
+}
+
+// ---------------------------------------------------------------- перевод между проектами
+
+fn actor(project_id: Uuid, user_id: Uuid) -> Actor {
+    Actor { user_id, project_id, mfa: false, via_token: false }
+}
+
+/// Перевод из своего проекта на счёт `to_account` проекта `to`: списано `amount`, зачислено там `got`.
+fn project_transfer(
+    account: &str,
+    to: Uuid,
+    to_account: &str,
+    amount: &str,
+    got: &str,
+    fee: Option<(&str, &str)>,
+) -> TransactionInput {
+    TransactionInput {
+        to_project_id: Some(to),
+        to_account_code: Some(to_account.into()),
+        amount: Some(d(amount)),
+        to_amount: Some(d(got)),
+        fee_category_code: fee.map(|f| f.0.into()),
+        fee_amount: fee.map(|f| d(f.1)),
+        ..input("PROJECT_TRANSFER", account)
+    }
+}
+
+/// Сторона перевода в проекте: единственная операция этого типа.
+async fn side(svc: &TransactionService, p: Uuid) -> crate::dto::TransactionDto {
+    let q = ListQuery { tx_kind: Some("PROJECT_TRANSFER".into()), ..Default::default() };
+    let mut all = svc.list(p, q, Pagination { page: 0, size: 10 }).await.unwrap().content;
+    assert_eq!(all.len(), 1, "в проекте одна сторона перевода");
+    all.remove(0)
+}
+
+on_each_repo! {
+    /// Перевод создаёт по записи в каждом проекте: общий transfer_id, суммы обеих сторон — курс только в операции.
+    async fn project_transfer_creates_both_sides(svc) {
+        let (from, to, me) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let out = svc
+            .create_project_transfer(actor(from, me), project_transfer("RUB_CARD", to, "CARD", "50500", "19500", Some(("FEES", "500"))))
+            .await
+            .unwrap();
+        assert_eq!((out.tx_kind.as_str(), out.total, out.currency.as_str()), ("PROJECT_TRANSFER", d("50500"), "RUB"));
+        assert_eq!((out.fee_amount, out.fee_category_code.as_deref()), (Some(d("500")), Some("FEES")));
+        let link = out.project_transfer.clone().unwrap();
+        assert_eq!((link.direction.as_str(), link.peer_project_id), ("OUT", to));
+        assert_eq!((link.peer_amount, link.peer_currency.as_str()), (d("19500"), "THB"));
+
+        let got = side(svc, to).await;
+        let back = got.project_transfer.clone().unwrap();
+        assert_eq!((got.total, got.currency.as_str(), got.created_by), (d("19500"), "THB", me));
+        assert_eq!((back.direction.as_str(), back.peer_project_id, back.transfer_id), ("IN", from, link.transfer_id));
+        // У получателя — сколько отправлено без комиссии; комиссии у него нет.
+        assert_eq!((back.peer_amount, back.peer_currency.as_str(), got.fee_amount), (d("50000"), "RUB", None));
+        assert_eq!(side(svc, from).await.id, out.id);
+
+        assert_eq!(balance(svc, from, "RUB_CARD").await, d("-50500"));
+        assert_eq!(balance(svc, to, "CARD").await, d("19500"));
+        // В бюджете — только комиссия; обмена валют нет, у получателя — ни дохода, ни расхода.
+        let facts = svc.lines(from, day(1), day(31)).await.unwrap();
+        assert_eq!(facts.iter().map(|f| (f.category_code.as_str(), f.amount)).collect::<Vec<_>>(), vec![("FEES", d("500"))]);
+        assert!(svc.exchange(from, day(1), day(31)).await.unwrap().is_empty());
+        assert!(svc.lines(to, day(1), day(31)).await.unwrap().is_empty());
+        assert!(svc.exchange(to, day(1), day(31)).await.unwrap().is_empty());
+    }
+}
+
+on_each_repo! {
+    /// Стороны независимы: удаление и очистка проекта не трогают другой проект; правка меняет только свою сторону.
+    async fn project_transfer_sides_are_independent(svc) {
+        let (from, to, me) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let out = svc
+            .create_project_transfer(actor(from, me), project_transfer("CARD", to, "CASH", "1000", "1000", None))
+            .await
+            .unwrap();
+        // Своя сторона правится: сумма и зачислено там; тип не меняется.
+        let edit = TransactionInput { amount: Some(d("1200")), to_amount: Some(d("1150")), ..input("PROJECT_TRANSFER", "CARD") };
+        let changed = svc.update(from, out.id, edit).await.unwrap();
+        assert_eq!((changed.total, changed.project_transfer.unwrap().peer_amount), (d("1200"), d("1150")));
+        assert_eq!(side(svc, to).await.total, d("1000"), "другая сторона не меняется");
+        let (code, field) = problem(svc.update(from, out.id, receipt(&[("FOOD", "1")])).await.unwrap_err());
+        assert_eq!((code, field.as_str()), ("VALIDATION", "tx_kind"));
+        let (_, field) = problem(svc.update(from, out.id, transfer("CARD", "CASH", "1", None, None)).await.unwrap_err());
+        assert_eq!(field, "tx_kind");
+
+        svc.delete(from, out.id).await.unwrap();
+        assert_eq!(side(svc, to).await.total, d("1000"));
+        assert_eq!(svc.purge_project(to).await.unwrap(), 1);
+        assert_eq!(balance(svc, to, "CASH").await, Decimal::ZERO);
+    }
+}
+
+on_each_repo! {
+    /// Куда переводить нельзя: свой же проект, не свой, только просмотр, 2FA без входа с 2FA, по API-токену.
+    async fn project_transfer_refusals(svc) {
+        let (from, me) = (Uuid::new_v4(), Uuid::new_v4());
+        let try_to = |to: Uuid| svc.create_project_transfer(actor(from, me), project_transfer("CARD", to, "CASH", "100", "100", None));
+        assert_eq!(problem(try_to(from).await.unwrap_err()).1, "to_account_code");
+        assert_eq!(problem(try_to(NOT_MEMBER).await.unwrap_err()), ("NOT_FOUND", "to_account_code".into()));
+        assert_eq!(problem(try_to(VIEWER_ONLY).await.unwrap_err()).1, "to_account_code");
+        assert_eq!(problem(try_to(WITH_2FA).await.unwrap_err()).1, "to_account_code");
+        let mfa = Actor { mfa: true, ..actor(from, me) };
+        svc.create_project_transfer(mfa, project_transfer("CARD", WITH_2FA, "CASH", "100", "100", None)).await.unwrap();
+        let token = Actor { via_token: true, ..actor(from, me) };
+        let e = svc.create_project_transfer(token, project_transfer("CARD", Uuid::new_v4(), "CASH", "1", "1", None)).await;
+        assert!(matches!(e.unwrap_err(), AppError::Forbidden(_)));
+
+        // Счёт и сумма другой стороны проверяются до записи: ошибка у полей «Куда» и «Зачислено».
+        let to = Uuid::new_v4();
+        let (code, field) = problem(svc.create_project_transfer(actor(from, me), project_transfer("CARD", to, "NOPE", "1", "1", None)).await.unwrap_err());
+        assert_eq!((code, field.as_str()), ("NOT_FOUND", "to_account_code"));
+        assert_eq!(problem(svc.create_project_transfer(actor(from, me), project_transfer("CARD", to, "CASH", "1", "0", None)).await.unwrap_err()).1, "to_amount");
+        let no_amount = TransactionInput { to_amount: None, ..project_transfer("CARD", to, "CASH", "1", "1", None) };
+        assert_eq!(problem(svc.create_project_transfer(actor(from, me), no_amount).await.unwrap_err()).1, "to_amount");
+        assert_eq!(problem(svc.create_project_transfer(actor(from, me), project_transfer("CARD", to, "CASH", "100", "100", Some(("FEES", "100")))).await.unwrap_err()).1, "fee_amount");
+        // Обычное создание (REST по токену, MCP) такой тип не принимает: нужна сессия.
+        assert_eq!(problem(svc.create(from, me, project_transfer("CARD", to, "CASH", "1", "1", None)).await.unwrap_err()).1, "tx_kind");
+        assert!(svc.create_once(from, me, project_transfer("CARD", to, "CASH", "1", "1", None)).await.is_err());
+        assert!(svc.lines(to, day(1), day(31)).await.unwrap().is_empty());
+        assert_eq!(balance(svc, to, "CASH").await, Decimal::ZERO, "при ошибке ничего не записано");
+    }
+}
+
+#[test]
+fn project_transfer_postings_balance() {
+    let link = crate::domain::ProjectLink {
+        transfer_id: Uuid::new_v4(),
+        peer_project_id: Uuid::new_v4(),
+        peer_amount: d("19500"),
+        peer_currency: "THB".into(),
+    };
+    let accounts = vec![AccountCurrency { code: "OUT".into(), currency: "RUB".into(), minor_units: 2 }];
+    let data = |outgoing: bool, fee: Option<&str>| TransactionData {
+        occurred_on: day(3),
+        description: Description::default(),
+        body: Draft::ProjectTransfer {
+            account: "OUT".into(),
+            amount: d("50500"),
+            fee: fee.map(|v| crate::domain::Fee { category_code: "FEES".into(), amount: d(v) }),
+            outgoing,
+            link: link.clone(),
+        },
+        plan: None,
+        place_code: None,
+    };
+    let t = Transaction::create(Uuid::new_v4(), Uuid::new_v4(), data(true, Some("500")), &accounts).unwrap();
+    let mut p: Vec<(String, Decimal)> = t.postings.iter().map(|x| (x.ref_code.clone(), x.amount)).collect();
+    p.sort();
+    assert_eq!(p, vec![("FEES".into(), d("500")), ("INTERPROJECT".into(), d("50000")), ("OUT".into(), d("-50500"))]);
+    let t = Transaction::create(Uuid::new_v4(), Uuid::new_v4(), data(false, None), &accounts).unwrap();
+    assert_eq!(t.postings.iter().map(|x| x.amount).sum::<Decimal>(), Decimal::ZERO);
+    assert_eq!(t.total(), d("50500"));
+    assert!(
+        Transaction::create(Uuid::new_v4(), Uuid::new_v4(), data(false, Some("1")), &accounts).is_err(),
+        "у получателя комиссии нет"
+    );
 }

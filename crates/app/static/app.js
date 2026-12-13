@@ -246,10 +246,28 @@
     var lines = $('[data-lines]', form), totalEl = $('[data-total]', form), curEl = $('span[data-cur]', form), note = $('[data-limit-note]', form);
     var kind = function () { var r = $('[name=tx_kind]:checked', form); return r ? r.value : 'EXPENSE'; };
     var flows = $$('[data-section=flow]', form), transfer = $('[data-section=transfer]', form), accLabel = $('label[for=account_code]', form);
+    var project = $('[data-section=project]', form);
     var refund = $('[data-refund]', form);
     function opt(sel) { var o = sel && sel.selectedOptions[0]; return o ? { cur: o.dataset.cur || '', sym: o.dataset.sym || o.dataset.cur || '', rate: parseFloat(o.dataset.rate) } : { cur: '', sym: '', rate: NaN }; }
     // Перевод: валюты счетов, «Зачислено» — только при разных валютах, курс из сумм (без комиссии).
+    // Перевод в другой проект: валюта проекта зачисления — из выбранного счёта, курс — из двух сумм (без комиссии);
+    // курса справочника нет: у проектов свои курсы.
+    function syncProject() {
+      if (!project || project.disabled) return;
+      var f = opt($('[name=account_code]', form)), t = opt($('[name=to_target]', form));
+      if (!t.cur && project.dataset.peerCur) t = { cur: project.dataset.peerCur, sym: project.dataset.peerCur, rate: NaN };
+      $$('[data-p-from-cur]', form).forEach(function (el) { el.textContent = f.cur; });
+      $$('[data-p-to-cur]', form).forEach(function (el) { el.textContent = t.cur; });
+      var line = $('[data-p-rate-line]', form);
+      if (!line) return;
+      var fee = evalAmount(($('[data-p-fee]', form) || {}).value), mine = evalAmount(($('[data-p-sent]', form) || {}).value);
+      var peer = evalAmount(($('[data-p-received]', form) || {}).value);
+      if (isNaN(peer)) peer = parseFloat(project.dataset.peerAmount);
+      if (project.dataset.incoming) { line.textContent = rateText(peer, t.sym, mine, f.sym, NaN, NaN); return; }
+      line.textContent = rateText(mine - (isNaN(fee) ? 0 : fee), f.sym, peer, t.sym, NaN, NaN);
+    }
     function syncTransfer() {
+      syncProject();
       if (!transfer) return;
       var f = opt($('[name=account_code]', form)), t = opt($('[name=to_account_code]', form));
       $$('[data-from-cur]', form).forEach(function (el) { el.textContent = f.cur; });
@@ -263,10 +281,11 @@
       }
     }
     function syncKind() {
-      var t = kind() === 'TRANSFER';
-      flows.forEach(function (el) { el.hidden = t; if (el.tagName === 'FIELDSET') el.disabled = t; });
+      var t = kind() === 'TRANSFER', pt = kind() === 'PROJECT_TRANSFER';
+      flows.forEach(function (el) { el.hidden = t || pt; if (el.tagName === 'FIELDSET') el.disabled = t || pt; });
       if (transfer) { transfer.hidden = !t; transfer.disabled = !t; }
-      if (accLabel && accLabel.dataset.labelFlow) accLabel.textContent = t ? accLabel.dataset.labelTransfer : accLabel.dataset.labelFlow;
+      if (project) { project.hidden = !pt; project.disabled = !pt; }
+      if (accLabel && accLabel.dataset.labelFlow) accLabel.textContent = t || pt ? accLabel.dataset.labelTransfer : accLabel.dataset.labelFlow;
       syncTransfer();
     }
     function filterCats() { $$('select[data-kind-filtered]', form).forEach(function (s) { filterOptions(s, kind()); }); }

@@ -7,15 +7,15 @@ use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use kernel::auth::{Scope, Session};
-use kernel::error::AppResult;
+use kernel::error::{AppError, AppResult};
 use kernel::pagination::{PagedResponse, Pagination};
 use utoipa::OpenApi;
 use uuid::Uuid;
 
 use crate::dto::{
     BalanceDto, BalanceQuery, ExternalRefDto, ExternalRefFoundDto, ExternalRefInput, ExternalRefQuery, ItemDto,
-    ItemInput, LineDto, ListQuery, PostingDto, QuickAccountDto, QuickCategoryDto, QuickDefaultsDto, QuickQuery,
-    TransactionDto, TransactionInput, TranslationInput,
+    ItemInput, LineDto, ListQuery, PostingDto, ProjectTransferDto, QuickAccountDto, QuickCategoryDto, QuickDefaultsDto,
+    QuickQuery, TransactionDto, TransactionInput, TranslationInput,
 };
 use crate::service::TransactionService;
 
@@ -37,7 +37,7 @@ pub fn router(service: Arc<TransactionService>) -> Router {
 #[openapi(
     paths(create, list, get_one, update, delete, translate, quick_defaults, balances, attach, find_ref),
     components(schemas(
-        TransactionInput, TransactionDto, ItemInput, ItemDto, LineDto, PostingDto, TranslationInput, QuickDefaultsDto, QuickAccountDto, QuickCategoryDto, BalanceDto,
+        TransactionInput, TransactionDto, ProjectTransferDto, ItemInput, ItemDto, LineDto, PostingDto, TranslationInput, QuickDefaultsDto, QuickAccountDto, QuickCategoryDto, BalanceDto,
         ExternalRefInput, ExternalRefDto, ExternalRefFoundDto
     )),
     tags((name = "Транзакции", description = "Двойная запись: транзакция = шапка + проводки, сумма проводок по каждой валюте = 0. \
@@ -52,6 +52,7 @@ pub struct ApiDoc;
     responses(
         (status = 201, body = TransactionDto, description = "Операция создана"),
         (status = 200, body = TransactionDto, description = "Операция по этой внешней записи уже есть — возвращена она, ничего не создано"),
+        (status = 403, description = "Перевод в другой проект (`PROJECT_TRANSFER`, `to_project_id`) — только из сессии в браузере, не по API-токену"),
         (status = 409, description = "Вхождение плана уже оплачено; `EXTERNAL_REF_DELETED` — операция по этой внешней записи была и удалена"),
         (status = 422, description = "Ошибка валидации (в том числе полей `external_ref.*`)")
     ),
@@ -59,8 +60,21 @@ pub struct ApiDoc;
 pub async fn create(
     State(svc): Svc,
     Extension(scope): Extension<Scope>,
+    session: Option<Extension<Session>>,
     Json(body): Json<TransactionInput>,
 ) -> AppResult<(StatusCode, Json<TransactionDto>)> {
+    // Перевод в другой проект: обе стороны сразу; по API-токену нельзя — токен действует в одном проекте.
+    if body.is_project_transfer() {
+        let Some(Extension(session)) = session else {
+            return Err(AppError::Forbidden(kernel::i18n::tr(
+                Some(crate::i18n::dict),
+                "err.project_transfer_session",
+                &[],
+            )));
+        };
+        let dto = svc.create_project_transfer(crate::service::Actor::from(&session), body).await?;
+        return Ok((StatusCode::CREATED, Json(dto)));
+    }
     let (dto, created) = svc.create_once(scope.project_id, scope.user_id, body).await?;
     Ok((if created { StatusCode::CREATED } else { StatusCode::OK }, Json(dto)))
 }

@@ -899,6 +899,12 @@ impl McpService {
         if old.kind == "OPENING" {
             return Err(ToolError("opening balances are changed in the account settings, not here".into()));
         }
+        if old.kind == "PROJECT_TRANSFER" {
+            return Err(ToolError(
+                "a transfer between projects is changed only in the app: an assistant sees one project at a time"
+                    .into(),
+            ));
+        }
         let mut draft = old.draft();
         if let Some(d) = a.date.as_deref() {
             draft.occurred_on = parse_date("date", Some(d), old.occurred_on)?;

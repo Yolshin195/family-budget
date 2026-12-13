@@ -42,7 +42,7 @@ The nanny logs spending from the cash handed over and sees neither salaries nor 
 1. **Tree and permissions.** A project gets a parent; nesting goes up to three levels. Access checks take inherited roles and private sub-projects into account, with a test for every rule.
 2. **Interface.** A project tree in "Projects & members", creating a sub-project, invites at any level, nesting in the project switcher.
 3. **Summary.** The parent's "Overview" shows the total of the nested projects in the base currency, broken down by sub-project. A limit in the parent will be able to count spending in all nested ones — for example, one groceries limit for the whole family.
-4. **Transfers between sub-projects** — one transaction with two entries, if you have access to both: for example, from "Home" to the "Kids" cash.
+4. **Transfers between sub-projects** — one transaction with two entries, if you have access to both: for example, from "Home" to the "Kids" cash. A transfer between separate projects already exists: the "To another project" tab records a transaction in each project.
 5. **Moving existing projects in.** An existing project can become a sub-project with all its data; matching currencies and categories are merged with the parent's.
 6. **Claude and the API.** MCP tools and tokens understand sub-projects: "log it to Kids", "how much did the whole family spend this month".
 

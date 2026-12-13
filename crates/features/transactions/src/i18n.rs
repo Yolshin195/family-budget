@@ -146,9 +146,9 @@ pub fn dict(key: &str) -> Option<Tr> {
         "nav_accounts" => ("Счета", "Accounts", "บัญชี"),
         // Ошибки (техдолг #9): текст после «поле: », параметры — {имя}.
         "err.kind_invalid" => (
-            "недопустимое значение '{value}', ожидается EXPENSE, INCOME, TRANSFER или OPENING",
-            "invalid value '{value}', expected EXPENSE, INCOME, TRANSFER or OPENING",
-            "ค่า '{value}' ไม่ถูกต้อง ต้องเป็น EXPENSE, INCOME, TRANSFER หรือ OPENING",
+            "недопустимое значение '{value}', ожидается EXPENSE, INCOME, TRANSFER, OPENING или PROJECT_TRANSFER",
+            "invalid value '{value}', expected EXPENSE, INCOME, TRANSFER, OPENING or PROJECT_TRANSFER",
+            "ค่า '{value}' ไม่ถูกต้อง ต้องเป็น EXPENSE, INCOME, TRANSFER, OPENING หรือ PROJECT_TRANSFER",
         ),
         "err.lang_invalid" => (
             "недопустимое значение '{value}', ожидается RU, EN или TH",
@@ -356,6 +356,82 @@ pub fn dict(key: &str) -> Option<Tr> {
         "tx.sms_matched" => {
             ("Подтверждено SMS банка · {time}", "Confirmed by bank SMS · {time}", "ยืนยันด้วย SMS ธนาคาร · {time}")
         }
+        // Перевод между проектами: у каждого проекта своя операция, связь — только для показа.
+        "project_transfer" => ("В другой проект", "To another project", "ไปยังโปรเจกต์อื่น"),
+        "kinds.PROJECT_TRANSFER" => ("Переводы между проектами", "Transfers between projects", "การโอนระหว่างโปรเจกต์"),
+        "sys.INTERPROJECT" => ("Между проектами", "Between projects", "ระหว่างโปรเจกต์"),
+        "pt.to" => ("Куда (проект и счёт)", "To (project and account)", "ไปยัง (โปรเจกต์และบัญชี)"),
+        "pt.to_hint" => (
+            "Проекты, где вы можете вносить операции. В выбранном проекте сразу появится зачисление.",
+            "Projects where you can add transactions. The credit appears in the chosen project right away.",
+            "โปรเจกต์ที่คุณเพิ่มรายการได้ รายการรับเงินจะปรากฏในโปรเจกต์ที่เลือกทันที",
+        ),
+        "pt.received_hint" => (
+            "Сколько пришло в другой проект, в валюте его счёта. Курс сохранится только в этой операции.",
+            "What arrived in the other project, in its account's currency. The rate is kept only in this transaction.",
+            "ยอดที่เข้าโปรเจกต์อื่นในสกุลเงินของบัญชีนั้น อัตราจะบันทึกไว้ในรายการนี้เท่านั้น",
+        ),
+        "pt.no_targets" => (
+            "Нет другого проекта, где вы можете вносить операции.",
+            "There is no other project where you can add transactions.",
+            "ไม่มีโปรเจกต์อื่นที่คุณเพิ่มรายการได้",
+        ),
+        "pt.outgoing" => ("В проект «{name}»", "To “{name}”", "ไปยัง “{name}”"),
+        "pt.incoming" => ("Из проекта «{name}»", "From “{name}”", "จาก “{name}”"),
+        "pt.outgoing_other" => ("В другой проект", "To another project", "ไปยังโปรเจกต์อื่น"),
+        "pt.incoming_other" => ("Из другого проекта", "From another project", "จากโปรเจกต์อื่น"),
+        "pt.sent_note" => ("отправлено {amount}", "sent {amount}", "ส่ง {amount}"),
+        "pt.got_note" => ("зачислено {amount}", "credited {amount}", "เข้าบัญชี {amount}"),
+        "pt.peer" => ("Другая сторона", "Other side", "อีกฝั่ง"),
+        "pt.edit_hint" => (
+            "Правка меняет только эту сторону. Операция в другом проекте остаётся как была.",
+            "Editing changes only this side. The transaction in the other project stays as it is.",
+            "การแก้ไขเปลี่ยนเฉพาะฝั่งนี้ รายการในอีกโปรเจกต์ยังคงเดิม",
+        ),
+        "err.project_required" => {
+            ("выберите проект и счёт зачисления", "choose the project and account to credit", "เลือกโปรเจกต์และบัญชีที่รับเงิน")
+        }
+        "err.same_project" => (
+            "это тот же проект — для него есть обычный перевод",
+            "this is the same project — use a regular transfer",
+            "เป็นโปรเจกต์เดียวกัน — ใช้การโอนปกติ",
+        ),
+        "err.project_not_found" => ("проект не найден", "project not found", "ไม่พบโปรเจกต์"),
+        "err.project_read_only" => (
+            "в проекте «{name}» у вас только просмотр",
+            "you can only view the project “{name}”",
+            "คุณดูได้อย่างเดียวในโปรเจกต์ “{name}”",
+        ),
+        "err.project_2fa" => (
+            "проект «{name}» требует вход со вторым фактором",
+            "the project “{name}” requires signing in with a second factor",
+            "โปรเจกต์ “{name}” ต้องเข้าสู่ระบบด้วยปัจจัยที่สอง",
+        ),
+        "err.project_transfer_session" => (
+            "перевод между проектами создаётся из браузера: API-токен и ассистент видят только один проект",
+            "a transfer between projects is created in the browser: an API token and an assistant see only one project",
+            "การโอนระหว่างโปรเจกต์สร้างได้ในเบราว์เซอร์เท่านั้น: โทเคน API และผู้ช่วยเห็นได้เพียงโปรเจกต์เดียว",
+        ),
+        "err.project_transfer_kind" => (
+            "тип перевода между проектами не меняется — удалите операцию и внесите новую",
+            "a transfer between projects cannot change its type — delete it and add a new one",
+            "เปลี่ยนประเภทการโอนระหว่างโปรเจกต์ไม่ได้ — ลบแล้วเพิ่มใหม่",
+        ),
+        "err.project_transfer_plan" => (
+            "перевод между проектами не оплачивает план",
+            "a transfer between projects cannot pay a plan",
+            "การโอนระหว่างโปรเจกต์ใช้ชำระตามแผนไม่ได้",
+        ),
+        "err.fee_incoming" => (
+            "комиссия — только у стороны, с которой ушли деньги",
+            "a fee belongs only to the side the money left from",
+            "ค่าธรรมเนียมมีได้เฉพาะฝั่งที่เงินออก",
+        ),
+        "err.peer_amount_required" => (
+            "введите, сколько зачислено в другом проекте",
+            "enter the amount credited in the other project",
+            "กรอกยอดที่เข้าในอีกโปรเจกต์",
+        ),
         _ => return None,
     })
 }

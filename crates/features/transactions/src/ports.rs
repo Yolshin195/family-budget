@@ -20,6 +20,8 @@ pub mod taken {
     pub const OPENING: &str = "opening";
     /// Внешняя запись уже связана с операцией (ключ `(project_id, provider, external_id)`).
     pub const EXTERNAL_REF: &str = "external_ref";
+    /// Сторона перевода между проектами с этим `transfer_id` в проекте уже есть.
+    pub const PROJECT_TRANSFER: &str = "project_transfer";
 }
 
 /// Фильтр списка: период по `occurred_on` (включительно) + необязательные условия.
@@ -86,6 +88,8 @@ pub trait TransactionRepository: Send + Sync {
     /// Операция и связь `CREATED` в одной SQL-транзакции. Занятый ключ связи — `Conflict` с [`taken::EXTERNAL_REF`],
     /// и тогда не записывается ничего; ключи шапки — как у `insert`.
     async fn insert_with_ref(&self, item: &Transaction, r: &ExternalRef) -> AppResult<()>;
+    /// Обе стороны перевода между проектами в одной SQL-транзакции: записываются обе или ни одна.
+    async fn insert_pair(&self, a: &Transaction, b: &Transaction) -> AppResult<()>;
     /// Шапка + замена набора проводок в одной SQL-транзакции. Занятый ключ — как у `insert`. Связи с внешними
     /// записями не трогает.
     async fn update(&self, item: &Transaction) -> AppResult<()>;
@@ -156,6 +160,26 @@ pub struct Deps {
     pub places: Arc<dyn PlacesLookup>,
     /// Для кого позиции (из фичи `people`; без неё все позиции — «Для всех»).
     pub people: Arc<dyn PeopleLookup>,
+    /// Проекты пользователя — для перевода между проектами (из фичи `projects`).
+    pub projects: Arc<dyn ProjectsLookup>,
+}
+
+/// Проект, в который пользователь переводит деньги, и его права там.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PeerProject {
+    pub id: Uuid,
+    pub name: String,
+    /// Роль не ниже «Редактора».
+    pub can_write: bool,
+    /// Проект требует вход со вторым фактором.
+    pub require_2fa: bool,
+}
+
+/// Что этой фиче нужно от фичи `projects`.
+#[async_trait]
+pub trait ProjectsLookup: Send + Sync {
+    /// Проект, если пользователь в нём состоит; `None` — не состоит или проекта нет.
+    async fn get(&self, user_id: Uuid, project_id: Uuid) -> AppResult<Option<PeerProject>>;
 }
 
 /// Человек из справочника `people`: для кого позиция.

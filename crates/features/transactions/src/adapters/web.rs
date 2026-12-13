@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::domain::{Description, RefLink, Unit, provider};
 use crate::dto::{ExternalRefDto, ItemDto, ItemInput, ListQuery, TransactionDto, TransactionInput, TranslationInput};
 use crate::ports::PersonInfo;
-use crate::service::TransactionService;
+use crate::service::{Actor, TransactionService};
 
 type Svc = State<Arc<TransactionService>>;
 
@@ -89,6 +89,21 @@ fn sms_lines(lang: Lang, refs: &[ExternalRefDto]) -> Vec<String> {
             kernel::i18n::t(lang, Some(crate::i18n::dict), key).replace("{time}", &time)
         })
         .collect()
+}
+
+/// Направление перевода между проектами: «В проект «Отпуск»» / «Из проекта «Дом»». Название другого проекта видно
+/// только его участникам, остальным — «В другой проект» / «Из другого проекта».
+fn project_label(page: &PageCtx, t: &TransactionDto) -> String {
+    let name = t
+        .project_transfer
+        .as_ref()
+        .and_then(|p| page.session.projects.iter().find(|x| x.id == p.peer_project_id))
+        .map(|x| x.name.clone());
+    let out = t.is_outgoing();
+    match name {
+        Some(n) => page_t(page, if out { "pt.outgoing" } else { "pt.incoming" }).replace("{name}", &n),
+        None => page_t(page, if out { "pt.outgoing_other" } else { "pt.incoming_other" }),
+    }
 }
 
 /// Название системного счёта на языке интерфейса.
@@ -349,6 +364,15 @@ async fn list(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(params
                     page_t(&page, "transfer"),
                 )
             }
+            "PROJECT_TRANSFER" => {
+                let label = project_label(&page, &t);
+                // С описанием направление — первым в строке под ним.
+                let meta = match t.title(lang) {
+                    "" => format!("{} · {author}", acc_title(&t.account_code)),
+                    _ => format!("{label} · {} · {author}", acc_title(&t.account_code)),
+                };
+                ("transfer", meta, label)
+            }
             "OPENING" => ("opening", format!("{} · {author}", acc_title(&t.account_code)), page_t(&page, "opening")),
             "INCOME" => ("income", format!("{} · {author}", acc_title(&t.account_code)), String::new()),
             _ => ("expense", format!("{} · {author}", acc_title(&t.account_code)), String::new()),
@@ -385,6 +409,22 @@ async fn list(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(params
                 rate_text(lang, t.sent(), page.cur(&t.currency), got, page.cur(to_cur))
             ));
         }
+        if let Some(pt) = &t.project_transfer {
+            let peer = format!("{}\u{a0}{}", money_in(lang, pt.peer_amount), page.cur(&pt.peer_currency));
+            // Курс — по отправленному (без комиссии) и зачисленному.
+            let (sent, got) = if t.is_outgoing() { (t.sent(), pt.peer_amount) } else { (pt.peer_amount, t.total) };
+            let (from_cur, to_cur) = if t.is_outgoing() {
+                (page.cur(&t.currency), page.cur(&pt.peer_currency))
+            } else {
+                (page.cur(&pt.peer_currency), page.cur(&t.currency))
+            };
+            if !t.is_outgoing() {
+                notes.push(page_t(&page, "pt.sent_note").replace("{amount}", &peer));
+            }
+            if from_cur != to_cur {
+                notes.push(format!("{} {}", page_t(&page, "rate"), rate_text(lang, sent, from_cur, got, to_cur)));
+            }
+        }
         if let (Some(fee), Some(cat)) = (t.fee_amount, &t.fee_category_code) {
             notes.push(format!(
                 "{} {}\u{a0}{} · {}",
@@ -410,6 +450,14 @@ async fn list(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(params
                     .unwrap_or_default();
                 (t.amount_on(acc), cur, None)
             }
+            None if t.is_project_transfer() => match &t.project_transfer {
+                Some(pt) if t.is_outgoing() => {
+                    let second = (pt.peer_currency != t.currency)
+                        .then(|| (signed(lang, pt.peer_amount), pt.peer_currency.clone()));
+                    (-t.total, t.currency.clone(), second)
+                }
+                _ => (t.total, t.currency.clone(), None),
+            },
             None if t.is_transfer() => {
                 let to = t.to_account_code.clone().unwrap_or_default();
                 let second =
@@ -461,7 +509,7 @@ async fn list(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(params
         true => person_choices(&people, me, &for_me, &people.iter().map(|x| x.code.as_str()).collect::<Vec<_>>()),
         false => Vec::new(),
     };
-    let kinds = ["EXPENSE", "INCOME", "TRANSFER", "OPENING"]
+    let kinds = ["EXPENSE", "INCOME", "TRANSFER", "PROJECT_TRANSFER", "OPENING"]
         .into_iter()
         .map(|k| (k, page_t(&page, &format!("kinds.{k}"))))
         .collect();
@@ -593,6 +641,8 @@ struct TxForm {
     account_code: String,
     refund: String,
     to_account_code: String,
+    /// Перевод в другой проект: «id проекта:код счёта».
+    to_target: String,
     amount: String,
     to_amount: String,
     fee_category_code: String,
@@ -726,7 +776,26 @@ struct FormPage {
     postings: Vec<PostingView>,
     /// Операция из SMS банка или подтверждена им: строки под заголовком, только для чтения.
     sms: Vec<String>,
+    /// Перевод в другой проект: счета других проектов, куда можно вносить операции (только в новой операции).
+    targets: Vec<Target>,
+    /// Правка перевода между проектами: другая сторона.
+    peer: Option<PeerView>,
     error: Option<String>,
+}
+
+/// Проект зачисления и его счета для выбора «Куда».
+struct Target {
+    name: String,
+    /// (значение «id:код», подпись, валюта)
+    accounts: Vec<(String, String, String)>,
+}
+
+/// Другая сторона перевода между проектами в форме правки.
+struct PeerView {
+    /// «В проект «Отпуск»» / «Из другого проекта».
+    label: String,
+    outgoing: bool,
+    currency: String,
 }
 
 /// Поля формы, у которых свой текст ошибки рядом с полем.
@@ -747,6 +816,21 @@ const FIELDS: [&str; 13] = [
 ];
 
 impl FormPage {
+    /// Вкладка «В другой проект»: в новой операции, если есть куда переводить, и в правке такого перевода.
+    fn pt_tab(&self) -> bool {
+        self.f.kind() == "PROJECT_TRANSFER" || (self.id.is_none() && !self.targets.is_empty())
+    }
+
+    /// Правка перевода между проектами: тип не меняется, другие вкладки не показываются.
+    fn pt_locked(&self) -> bool {
+        self.id.is_some() && self.f.kind() == "PROJECT_TRANSFER"
+    }
+
+    /// Сторона, с которой деньги ушли (в новой операции — всегда она).
+    fn pt_outgoing(&self) -> bool {
+        self.peer.as_ref().is_none_or(|p| p.outgoing)
+    }
+
     fn rate_of(&self, currency: &str) -> String {
         self.rates.get(currency).cloned().unwrap_or_default()
     }
@@ -870,6 +954,7 @@ impl TxForm {
         match self.tx_kind.as_str() {
             "INCOME" => "INCOME",
             "TRANSFER" => "TRANSFER",
+            "PROJECT_TRANSFER" => "PROJECT_TRANSFER",
             _ => "EXPENSE",
         }
     }
@@ -878,7 +963,16 @@ impl TxForm {
         let v = |m: String| AppError::Validation(m);
         let money = |field: &str, s: &str| opt(s).map(|s| parse_money(field, &s)).transpose().map_err(v);
         let number = |field: &str, s: &str| opt(s).map(|s| kernel::web::parse_number(field, &s)).transpose().map_err(v);
-        let transfer = self.kind() == "TRANSFER";
+        let project = self.kind() == "PROJECT_TRANSFER";
+        // Поля перевода — сумма, зачислено, комиссия — у обоих видов перевода.
+        let transfer = project || self.kind() == "TRANSFER";
+        let (to_project_id, target_account) = match self.to_target.split_once(':').filter(|_| project) {
+            Some((id, code)) => (
+                Some(Uuid::parse_str(id.trim()).map_err(|_| invalid("to_account_code", "err.project_required"))?),
+                opt(code),
+            ),
+            None => (None, None),
+        };
         let mut items = Vec::new();
         if !transfer {
             for (n, x) in self.items().into_iter().enumerate() {
@@ -915,7 +1009,14 @@ impl TxForm {
             items,
             replace_items: true,
             discount_total: if transfer { None } else { money("discount_total", &self.discount_total)? },
-            to_account_code: if transfer { opt(&self.to_account_code) } else { None },
+            to_account_code: if project {
+                target_account
+            } else if transfer {
+                opt(&self.to_account_code)
+            } else {
+                None
+            },
+            to_project_id,
             amount: if transfer { money("amount", &self.amount)? } else { None },
             to_amount: if transfer { money("to_amount", &self.to_amount)? } else { None },
             fee_category_code: if transfer { opt(&self.fee_category_code) } else { None },
@@ -948,8 +1049,9 @@ impl TxForm {
             account_code: t.account_code.clone(),
             refund: if t.refund { "1".into() } else { String::new() },
             to_account_code: t.to_account_code.clone().unwrap_or_default(),
-            amount: if t.is_transfer() { num(Some(t.total)) } else { String::new() },
-            to_amount: num(t.to_amount),
+            to_target: String::new(),
+            amount: if t.is_transfer() || t.is_project_transfer() { num(Some(t.total)) } else { String::new() },
+            to_amount: num(t.to_amount.or(t.project_transfer.as_ref().map(|p| p.peer_amount))),
             fee_category_code: t.fee_category_code.clone().unwrap_or_default(),
             fee_amount: num(t.fee_amount),
             description: t.description.clone().unwrap_or_default(),
@@ -1034,7 +1136,31 @@ async fn form_page(
     used.extend(f.for_default.as_deref());
     let people = person_choices(&svc.people(p, lang).await?, page.session.user_id, &page_t(&page, "for_me"), &used);
     let sms = existing.map(|t| sms_lines(lang, &t.external_refs)).unwrap_or_default();
+    let peer = existing.and_then(|t| {
+        t.project_transfer.as_ref().map(|x| PeerView {
+            label: project_label(&page, t),
+            outgoing: t.is_outgoing(),
+            currency: x.peer_currency.clone(),
+        })
+    });
+    // Куда перевести: другие проекты, где можно вносить операции, и их активные счета.
+    let mut targets = Vec::new();
+    if existing.is_none() {
+        for x in page.session.projects.iter().filter(|x| x.id != p && x.role >= kernel::auth::Role::Editor) {
+            let accounts: Vec<(String, String, String)> = svc
+                .account_choices(x.id, lang)
+                .await?
+                .into_iter()
+                .map(|a| (format!("{}:{}", x.id, a.code), a.label, a.tag))
+                .collect();
+            if !accounts.is_empty() {
+                targets.push(Target { name: x.name.clone(), accounts });
+            }
+        }
+    }
     render(&FormPage {
+        targets,
+        peer,
         page: nested(page),
         id: existing.map(|t| t.id),
         f,
@@ -1055,7 +1181,7 @@ async fn form_page(
 async fn new_form(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(q): Query<Prefill>) -> PageResult {
     let date = q.date.parse::<NaiveDate>().unwrap_or_else(|_| today());
     let kind = match q.kind.as_str() {
-        "INCOME" | "TRANSFER" => q.kind.clone(),
+        "INCOME" | "TRANSFER" | "PROJECT_TRANSFER" => q.kind.clone(),
         _ => "EXPENSE".into(),
     };
     let transfer = kind == "TRANSFER";
@@ -1080,7 +1206,16 @@ async fn new_form(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(q)
 
 async fn create(State(svc): Svc, Extension(page): Extension<PageCtx>, Form(f): Form<TxForm>) -> PageResult {
     let s = page.session.scope();
-    let result = async { svc.create(s.project_id, s.user_id, f.to_input()?).await }.await;
+    let result = async {
+        let input = f.to_input()?;
+        // Перевод в другой проект пишет обе стороны: права на проект зачисления проверяет сервис.
+        if input.is_project_transfer() {
+            svc.create_project_transfer(Actor::from(&*page.session), input).await
+        } else {
+            svc.create(s.project_id, s.user_id, input).await
+        }
+    }
+    .await;
     match result {
         Ok(_) => Ok(see_other_flash(&page.config, &back_or_list(&f.back), Flash::ok(page.t("toast.saved")))),
         Err(e @ (AppError::Validation(_) | AppError::Invalid(_) | AppError::Conflict(_))) => {
