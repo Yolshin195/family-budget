@@ -64,7 +64,8 @@ services:
       BOOTSTRAP_ADMIN_EMAIL: ${RAUTHY_ADMIN_EMAIL:-admin@localhost}
       # Клиент family-budget и (для разработки) демо-пользователи — при первом старте пустой базы.
       BOOTSTRAP_DIR: /app/bootstrap
-      BOOTSTRAP_GENERATED_SECRETS_TTL: "0"
+      # Длительность — с единицей (s, m, h…): "0" без неё Rauthy не принимает; "0s" — секреты не удаляются.
+      BOOTSTRAP_GENERATED_SECRETS_TTL: "0s"
       # Открытая регистрация; второй фактор — 6-значный код по email (ТЗ, разделы 12–13).
       OPEN_USER_REG: "true"
       OTP_ENABLE: "true"
