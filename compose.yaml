@@ -30,7 +30,7 @@ services:
       retries: 20
 
   rauthy:
-    image: ghcr.io/sebadob/rauthy:0.37.1
+    image: ghcr.io/sebadob/rauthy:0.38.3
     restart: unless-stopped
     depends_on:
       db:
@@ -58,13 +58,14 @@ services:
       HQL_NODE_ID: "1"
       HQL_SECRET_RAFT: ${RAUTHY_SECRET_RAFT:-dev-only-raft-secret-0123456789}
       HQL_SECRET_API: ${RAUTHY_SECRET_API:-dev-only-api-secret-0123456789x}
-      # Ключ шифрования: `podman run --rm --entrypoint /app/rauthy ghcr.io/sebadob/rauthy:0.37.1 generate-enc-key`
+      # Ключ шифрования: `podman run --rm --entrypoint /app/rauthy ghcr.io/sebadob/rauthy:0.38.3 generate-enc-key`
       ENC_KEYS: ${RAUTHY_ENC_KEYS:-dev-2026/wynhNpSS5pN9HE/Jh88sg2HIrfa+cRjM6sSCU93fJio=}
       ENC_KEY_ACTIVE: ${RAUTHY_ENC_KEY_ACTIVE:-dev-2026}
       BOOTSTRAP_ADMIN_EMAIL: ${RAUTHY_ADMIN_EMAIL:-admin@localhost}
       # Клиент family-budget и (для разработки) демо-пользователи — при первом старте пустой базы.
       BOOTSTRAP_DIR: /app/bootstrap
-      GENERATED_SECRETS_TTL: "0"
+      # Длительность — с единицей (s, m, h…): "0" без неё Rauthy не принимает; "0s" — секреты не удаляются.
+      BOOTSTRAP_GENERATED_SECRETS_TTL: "0s"
       # Открытая регистрация; второй фактор — 6-значный код по email (ТЗ, разделы 12–13).
       OPEN_USER_REG: "true"
       OTP_ENABLE: "true"
@@ -77,7 +78,7 @@ services:
       SMTP_FROM: ${SMTP_FROM:-Семейный бюджет <no-reply@localhost>}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      # Языки страниц Rauthy: тайского в Rauthy 0.37 нет (см. deploy/rauthy/README.md).
+      # Языки страниц Rauthy: тайского в Rauthy нет (проверено на 0.38) (см. deploy/rauthy/README.md).
       FILTER_LANG_COMMON: "en\nru"
     volumes:
       - rauthy-data:/app/data
