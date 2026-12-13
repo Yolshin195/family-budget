@@ -11,9 +11,9 @@
   <input type="hidden" name="plan_date" value="{{ f.plan_date }}">
   <input type="hidden" name="back" value="{{ f.back }}">
   <div class="grid gap-4 sm:grid-cols-3">
-    <fieldset class="field">
+    <fieldset class="field{% if self.pt_tab() && !self.pt_locked() %} sm:col-span-3{% endif %}">
       <legend class="label">{{ page.t("kind") }}</legend>
-      <div class="seg" role="radiogroup">
+      <div class="seg max-w-full overflow-x-auto" role="radiogroup">
         {% if !self.pt_locked() %}
         <label class="seg-item"><input type="radio" name="tx_kind" value="EXPENSE" {% if f.kind() == "EXPENSE" %}checked{% endif %}><span>{{ page.t("expense") }}</span></label>
         <label class="seg-item"><input type="radio" name="tx_kind" value="INCOME" {% if f.kind() == "INCOME" %}checked{% endif %}><span>{{ page.t("income") }}</span></label>
