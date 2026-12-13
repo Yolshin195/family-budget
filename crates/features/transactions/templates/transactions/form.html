@@ -14,20 +14,23 @@
     <fieldset class="field">
       <legend class="label">{{ page.t("kind") }}</legend>
       <div class="seg" role="radiogroup">
+        {% if !self.pt_locked() %}
         <label class="seg-item"><input type="radio" name="tx_kind" value="EXPENSE" {% if f.kind() == "EXPENSE" %}checked{% endif %}><span>{{ page.t("expense") }}</span></label>
         <label class="seg-item"><input type="radio" name="tx_kind" value="INCOME" {% if f.kind() == "INCOME" %}checked{% endif %}><span>{{ page.t("income") }}</span></label>
         <label class="seg-item"><input type="radio" name="tx_kind" value="TRANSFER" {% if f.kind() == "TRANSFER" %}checked{% endif %}><span>{{ page.t("transfer") }}</span></label>
+        {% endif %}
+        {% if self.pt_tab() %}<label class="seg-item"><input type="radio" name="tx_kind" value="PROJECT_TRANSFER" {% if f.kind() == "PROJECT_TRANSFER" %}checked{% endif %}><span>{{ page.t("project_transfer") }}</span></label>{% endif %}
       </div>
     </fieldset>
     <div class="field"><label class="label" for="occurred_on">{{ page.t("date") }}</label>
       <input class="input" type="date" id="occurred_on" name="occurred_on" value="{{ f.occurred_on }}" required{% call m::aria(error, "occurred_on") %}{% endcall %}>{% call m::err(error, "occurred_on") %}{% endcall %}</div>
-    <div class="field"><label class="label" for="account_code" data-label-flow="{{ page.t("account") }}" data-label-transfer="{{ page.t("from") }}">{% if f.kind() == "TRANSFER" %}{{ page.t("from") }}{% else %}{{ page.t("account") }}{% endif %}</label>
+    <div class="field">{% if self.pt_outgoing() %}<label class="label" for="account_code" data-label-flow="{{ page.t("account") }}" data-label-transfer="{{ page.t("from") }}">{% if f.kind() == "TRANSFER" || f.kind() == "PROJECT_TRANSFER" %}{{ page.t("from") }}{% else %}{{ page.t("account") }}{% endif %}</label>{% else %}<label class="label" for="account_code">{{ page.t("to") }}</label>{% endif %}
       <select class="input" id="account_code" name="account_code" required data-account{% call m::aria(error, "account_code") %}{% endcall %}>
         {% for a in accounts %}<option value="{{ a.code }}" data-cur="{{ a.tag }}" data-sym="{{ page.cur(a.tag) }}" data-rate="{{ self.rate_of(a.tag) }}" data-minor="{{ self.minor_of(a.code) }}" {% if f.account_code == a.code %}selected{% endif %}>{{ a.label }} · {{ a.tag }}</option>{% endfor %}
       </select>{% call m::err(error, "account_code") %}{% endcall %}</div>
   </div>
 
-  <div class="space-y-4" data-section="flow"{% if f.kind() == "TRANSFER" %} hidden{% endif %}>
+  <div class="space-y-4" data-section="flow"{% if f.kind() == "TRANSFER" || f.kind() == "PROJECT_TRANSFER" %} hidden{% endif %}>
   {% if !places.is_empty() %}
   <div class="field"><label class="label" for="place_code">{{ page.t("place") }} <span class="label-note">· {{ page.t("optional") }}</span></label>
     <select class="input" id="place_code" name="place_code" data-place{% call m::aria(error, "place_code") %}{% endcall %}>
@@ -57,7 +60,7 @@
   </details>
   </div>
 
-  <fieldset class="field" data-section="flow"{% if f.kind() == "TRANSFER" %} hidden disabled{% endif %}>
+  <fieldset class="field" data-section="flow"{% if f.kind() == "TRANSFER" || f.kind() == "PROJECT_TRANSFER" %} hidden disabled{% endif %}>
     <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
       <legend class="label !mb-0">{{ page.t("lines") }}</legend>
       <label class="checkbox checkbox-sm" title="{{ page.t("refund_hint") }}"><input type="checkbox" name="refund" value="1" data-refund {% if f.refund == "1" %}checked{% endif %}><span>{{ page.t("refund") }}</span></label>
@@ -145,6 +148,50 @@
       <p class="hint mt-2">{{ page.t("fee_hint") }}</p>
     </details>
   </fieldset>
+
+  {% if self.pt_tab() %}
+  <fieldset class="field space-y-4" data-section="project"{% if f.kind() != "PROJECT_TRANSFER" %} hidden disabled{% endif %}{% if let Some(p) = peer %} data-peer-cur="{{ p.currency }}"{% if !p.outgoing %} data-incoming="1"{% endif %}{% endif %}>
+    <legend class="sr-only">{{ page.t("project_transfer") }}</legend>
+    {% if let Some(p) = peer %}
+    <p class="text-sm"><b>{{ p.label }}</b></p>
+    <p class="hint">{{ page.t("pt.edit_hint") }}</p>
+    {% else if targets.is_empty() %}
+    <p class="hint">{{ page.t("pt.no_targets") }}</p>
+    {% endif %}
+    <div class="grid gap-4 sm:grid-cols-3">
+      {% if peer.is_none() %}
+      <div class="field"><label class="label" for="to_target">{{ page.t("pt.to") }}</label>
+        <select class="input" id="to_target" name="to_target" aria-describedby="pt-to-hint"{% call m::aria(error, "to_account_code") %}{% endcall %}>
+          <option value=""></option>
+          {% for g in targets %}<optgroup label="{{ g.name }}">{% for (value, label, cur) in g.accounts %}<option value="{{ value }}" data-cur="{{ cur }}" data-sym="{{ page.cur(cur) }}" {% if f.to_target == *value %}selected{% endif %}>{{ label }} · {{ cur }}</option>{% endfor %}</optgroup>{% endfor %}
+        </select>
+        <p class="hint" id="pt-to-hint">{{ page.t("pt.to_hint") }}</p>{% call m::err(error, "to_account_code") %}{% endcall %}</div>
+      {% endif %}
+      <div class="field"><label class="label" for="p_amount">{% if self.pt_outgoing() %}{{ page.t("sent") }}{% else %}{{ page.t("received") }}{% endif %} <span class="label-note" data-p-from-cur></span></label>
+        <input class="input num" id="p_amount" name="amount" value="{{ f.amount }}" inputmode="decimal" placeholder="0.00" data-p-sent{% if f.kind() == "PROJECT_TRANSFER" && id.is_none() %} autofocus{% endif %}{% call m::aria(error, "amount") %}{% endcall %}>
+        {% if self.pt_outgoing() %}<p class="hint">{{ page.t("sent_hint") }}</p>{% endif %}{% call m::err(error, "amount") %}{% endcall %}</div>
+      <div class="field"><label class="label" for="p_to_amount">{% if self.pt_outgoing() %}{{ page.t("received") }}{% else %}{{ page.t("pt.peer") }}{% endif %} <span class="label-note" data-p-to-cur></span></label>
+        <input class="input num" id="p_to_amount" name="to_amount" value="{{ f.to_amount }}" inputmode="decimal" placeholder="0.00" data-p-received{% call m::aria(error, "to_amount") %}{% endcall %}>
+        {% if self.pt_outgoing() %}<p class="hint">{{ page.t("pt.received_hint") }}</p>{% endif %}{% call m::err(error, "to_amount") %}{% endcall %}</div>
+    </div>
+    <p class="rate-line" data-p-rate-line aria-live="polite"></p>
+    {% if self.pt_outgoing() %}
+    <details class="disclosure"{% if !f.fee_amount.is_empty() || !f.fee_category_code.is_empty() %} open{% endif %}>
+      <summary><svg class="icon" aria-hidden="true"><use href="{{ page.icon("plus") }}"></use></svg>{{ page.t("fee") }} <span class="label-note">· {{ page.t("optional") }}</span></summary>
+      <div class="grid gap-4 sm:grid-cols-[1fr_11rem] mt-3">
+        <div class="field"><label class="label" for="p_fee_category_code">{{ page.t("fee_category") }}</label>
+          <select class="input" id="p_fee_category_code" name="fee_category_code"{% call m::aria(error, "fee_category_code") %}{% endcall %}>
+            <option value=""></option>
+            {% for c in categories %}{% if c.tag == "EXPENSE" %}<option value="{{ c.code }}" {% if f.fee_category_code == c.code %}selected{% endif %}>{{ c.indent() }}{{ c.label }}</option>{% endif %}{% endfor %}
+          </select>{% call m::err(error, "fee_category_code") %}{% endcall %}</div>
+        <div class="field"><label class="label" for="p_fee_amount">{{ page.t("amount") }} <span class="label-note" data-p-from-cur></span></label>
+          <input class="input num" id="p_fee_amount" name="fee_amount" value="{{ f.fee_amount }}" inputmode="decimal" placeholder="0.00" data-p-fee{% call m::aria(error, "fee_amount") %}{% endcall %}>{% call m::err(error, "fee_amount") %}{% endcall %}</div>
+      </div>
+      <p class="hint mt-2">{{ page.t("fee_hint") }}</p>
+    </details>
+    {% endif %}
+  </fieldset>
+  {% endif %}
 
   <div>
     <div class="grid gap-4 sm:grid-cols-[1fr_11rem]">

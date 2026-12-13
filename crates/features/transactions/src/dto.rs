@@ -12,8 +12,8 @@ use uuid::Uuid;
 use kernel::error::Problem;
 
 use crate::domain::{
-    Body, Description, Draft, ExternalRef, Fee, Item, ItemDraft, ItemsDraft, RefDraft, Transaction, TransactionData,
-    TxKind,
+    Body, Description, Draft, ExternalRef, Fee, Item, ItemDraft, ItemsDraft, ProjectLink, RefDraft, Transaction,
+    TransactionData, TxKind,
 };
 
 /// Позиция чека в старом формате `lines`: категория и сумма. Принимается по-прежнему — как позиция
@@ -291,8 +291,13 @@ pub struct TransactionInput {
     /// Позиции из формы — весь чек: не названные в `items` удаляются
     #[serde(skip)]
     pub replace_items: bool,
+    /// Счёт зачисления: перевод; у перевода в другой проект — счёт того проекта
     #[serde(default)]
     pub to_account_code: Option<String>,
+    /// Перевод в другой проект (`PROJECT_TRANSFER`, только при создании): проект зачисления. Там сразу появится
+    /// своя операция; пользователь должен быть в нём редактором или владельцем
+    #[serde(default)]
+    pub to_project_id: Option<Uuid>,
     #[serde(default)]
     #[schema(value_type = Option<String>, example = "10050.00")]
     pub amount: Option<Decimal>,
@@ -395,6 +400,24 @@ pub struct TransactionDto {
     pub postings: Vec<PostingDto>,
     /// Связи с внешними записями (SMS банка), по времени появления; правка операции их не меняет
     pub external_refs: Vec<ExternalRefDto>,
+    /// Перевод между проектами: другая сторона
+    pub project_transfer: Option<ProjectTransferDto>,
+}
+
+/// Другая сторона перевода между проектами. Сумма своей стороны — `total`; курс — отношение двух сумм.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ProjectTransferDto {
+    /// Общий id обеих сторон
+    pub transfer_id: Uuid,
+    /// OUT — деньги ушли из этого проекта, IN — пришли
+    #[schema(example = "OUT")]
+    pub direction: String,
+    /// Проект другой стороны (название видно только его участникам)
+    pub peer_project_id: Uuid,
+    /// У отправителя — сколько зачислено там, у получателя — сколько отправлено (без комиссии)
+    #[schema(value_type = String)]
+    pub peer_amount: Decimal,
+    pub peer_currency: String,
 }
 
 /// Фильтр списка.
@@ -404,7 +427,7 @@ pub struct ListQuery {
     pub to: Option<NaiveDate>,
     /// Транзакции с проводкой на этот счёт
     pub account_code: Option<String>,
-    /// Тип: EXPENSE / INCOME / TRANSFER / OPENING
+    /// Тип: EXPENSE / INCOME / TRANSFER / OPENING / PROJECT_TRANSFER
     pub tx_kind: Option<String>,
     pub created_by: Option<Uuid>,
     /// Только без перевода описания на этот язык (ru / en / th)
@@ -426,6 +449,17 @@ impl From<Transaction> for TransactionDto {
             Body::Flow { account, items, refund, .. } => (account, None, refund, items, None, None),
             Body::Transfer { from, to, to_amount, fee, .. } => (from, Some(to), false, Vec::new(), to_amount, fee),
             Body::Opening { account, .. } => (account, None, false, Vec::new(), None, None),
+            Body::ProjectTransfer { account, fee, .. } => (account, None, false, Vec::new(), None, fee),
+        };
+        let project_transfer = match x.body() {
+            Body::ProjectTransfer { outgoing, link, .. } => Some(ProjectTransferDto {
+                transfer_id: link.transfer_id,
+                direction: if outgoing { "OUT" } else { "IN" }.to_string(),
+                peer_project_id: link.peer_project_id,
+                peer_amount: link.peer_amount,
+                peer_currency: link.peer_currency,
+            }),
+            _ => None,
         };
         let for_person_code = crate::domain::common_recipient(&items);
         let recipients_differ = items.iter().any(|i| i.for_person != items[0].for_person);
@@ -471,12 +505,42 @@ impl From<Transaction> for TransactionDto {
                 .collect(),
             // Связи хранятся отдельно от операции — их добавляет сервис.
             external_refs: Vec::new(),
+            project_transfer,
         }
     }
 }
 
+/// Сторона перевода между проектами, которую задаёт сервис: направление и связь с другой стороной.
+#[derive(Debug, Clone)]
+pub struct Side {
+    pub outgoing: bool,
+    pub link: ProjectLink,
+}
+
 impl TransactionInput {
+    /// Перевод между проектами: создаётся через `create_project_transfer`.
+    pub fn is_project_transfer(&self) -> bool {
+        self.tx_kind.trim().eq_ignore_ascii_case("PROJECT_TRANSFER")
+    }
+
     pub fn into_domain(self) -> Result<TransactionData, Problem> {
+        self.into_domain_with(None)
+    }
+
+    /// Комиссия из полей запроса: обе части или ни одной.
+    fn fee(&self) -> Result<Option<Fee>, Problem> {
+        let err =
+            |field: &str, key: &str| Problem::validation(field, kernel::i18n::tr(Some(crate::i18n::dict), key, &[]));
+        match (self.fee_category_code.clone().filter(|s| !s.trim().is_empty()), self.fee_amount) {
+            (Some(category_code), Some(amount)) => Ok(Some(Fee { category_code, amount })),
+            (None, None) => Ok(None),
+            (None, Some(_)) => Err(err("fee_category_code", "err.fee_category_required")),
+            (Some(_), None) => Err(err("fee_amount", "err.fee_amount_required")),
+        }
+    }
+
+    /// `side` — сторона перевода между проектами (её задаёт сервис); для `PROJECT_TRANSFER` без неё — ошибка.
+    pub fn into_domain_with(self, side: Option<Side>) -> Result<TransactionData, Problem> {
         let err = |field: &str, key: &str, args: &[(&str, &dyn std::fmt::Display)]| {
             Problem::validation(field, kernel::i18n::tr(Some(crate::i18n::dict), key, args))
         };
@@ -528,13 +592,19 @@ impl TransactionInput {
                     .ok_or_else(|| err("to_account_code", "err.to_account_required", &[]))?,
                 amount: self.amount.ok_or_else(|| err("amount", "err.amount_required", &[]))?,
                 to_amount: self.to_amount,
-                fee: match (self.fee_category_code.clone().filter(|s| !s.trim().is_empty()), self.fee_amount) {
-                    (Some(category_code), Some(amount)) => Some(Fee { category_code, amount }),
-                    (None, None) => None,
-                    (None, Some(_)) => return Err(err("fee_category_code", "err.fee_category_required", &[])),
-                    (Some(_), None) => return Err(err("fee_amount", "err.fee_amount_required", &[])),
-                },
+                fee: self.fee()?,
             },
+            TxKind::ProjectTransfer => {
+                let side = side.ok_or_else(|| err("tx_kind", "err.project_transfer_session", &[]))?;
+                Draft::ProjectTransfer {
+                    account: self.account_code.clone(),
+                    amount: self.amount.ok_or_else(|| err("amount", "err.amount_required", &[]))?,
+                    // У получателя комиссии нет: поле не читается.
+                    fee: if side.outgoing { self.fee()? } else { None },
+                    outgoing: side.outgoing,
+                    link: side.link,
+                }
+            }
             TxKind::Opening => Draft::Opening {
                 account: self.account_code.clone(),
                 amount: self.amount.ok_or_else(|| err("amount", "err.opening_required", &[]))?,
@@ -593,6 +663,15 @@ impl TransactionDto {
 
     pub fn is_opening(&self) -> bool {
         self.tx_kind == "OPENING"
+    }
+
+    pub fn is_project_transfer(&self) -> bool {
+        self.tx_kind == "PROJECT_TRANSFER"
+    }
+
+    /// Сторона перевода между проектами, с которой деньги ушли.
+    pub fn is_outgoing(&self) -> bool {
+        self.project_transfer.as_ref().is_some_and(|p| p.direction == "OUT")
     }
 
     /// Как транзакция изменила остаток счёта.

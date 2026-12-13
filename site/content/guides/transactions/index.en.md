@@ -40,6 +40,10 @@ A transfer between your own accounts isn't an expense: it doesn't change the bud
 
 Did the bank charge a fee? Open "Fee", choose a category and an amount. The fee is an expense: it counts in the budget and limits, and the rate is calculated without it. The quick window has an "Add a fee" link for this.
 
+### Transfer to another project
+
+Money moved from one of your projects to another — say, from "Home" to "Holiday". Choose "To another project", the "From" account, then "To" — the project and its account (only projects where you can add transactions are listed), the "Debited" amount and "Credited" in that account's currency. Save, and each project gets its own transaction: "To “Holiday”" on the sender's side and "From “Home”" on the receiver's. It's neither an expense nor income: the budget and limits don't change. The rate comes from the two amounts and is kept only in the transaction itself — the projects' rate directories stay as they are. A fee, if any, goes on the sender's side, as with a regular transfer. After that the sides are separate: editing or deleting one doesn't touch the other, and deleting a project doesn't affect the other project's transactions.
+
 ## 4. The transaction list
 
 The "Transactions" section shows all of the month's transactions by day; the arrows switch months. At the top are the totals: income, expenses and net in each currency. Filters: account, type ("Expenses", "Income", "Transfers", "Opening balances"), member in a family budget, “For whom”, and the "Description not in my language" checkbox, which finds transactions that need a translation.

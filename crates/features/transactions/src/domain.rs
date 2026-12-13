@@ -19,10 +19,12 @@ pub enum TxKind {
     Income,
     Transfer,
     Opening,
+    /// Одна сторона перевода между проектами: в каждом проекте — своя операция, связь только по `transfer_id`.
+    ProjectTransfer,
 }
 
 impl TxKind {
-    pub const VALUES: &'static [&'static str] = &["EXPENSE", "INCOME", "TRANSFER", "OPENING"];
+    pub const VALUES: &'static [&'static str] = &["EXPENSE", "INCOME", "TRANSFER", "OPENING", "PROJECT_TRANSFER"];
 
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -30,6 +32,7 @@ impl TxKind {
             TxKind::Income => "INCOME",
             TxKind::Transfer => "TRANSFER",
             TxKind::Opening => "OPENING",
+            TxKind::ProjectTransfer => "PROJECT_TRANSFER",
         }
     }
 
@@ -39,6 +42,7 @@ impl TxKind {
             "INCOME" => Some(TxKind::Income),
             "TRANSFER" => Some(TxKind::Transfer),
             "OPENING" => Some(TxKind::Opening),
+            "PROJECT_TRANSFER" => Some(TxKind::ProjectTransfer),
             _ => None,
         }
     }
@@ -77,6 +81,23 @@ pub mod system {
     pub const EXCHANGE: &str = "EXCHANGE";
     /// Источник начальных остатков счетов.
     pub const OPENING: &str = "OPENING";
+    /// Вторая сторона перевода между проектами: деньги ушли в другой проект или пришли из него. Не доход и не
+    /// расход, в бюджет и лимиты не входит.
+    pub const INTERPROJECT: &str = "INTERPROJECT";
+}
+
+/// Связь стороны перевода между проектами с другой стороной (только для показа: внешних ключей нет).
+/// Проекты независимы: удаление одной стороны или всего проекта другую сторону не меняет.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectLink {
+    /// Общий id обеих сторон.
+    pub transfer_id: Uuid,
+    /// Проект другой стороны.
+    pub peer_project_id: Uuid,
+    /// Сумма другой стороны: у отправителя — сколько зачислено, у получателя — сколько отправлено (без комиссии).
+    /// Вместе с суммой своей стороны даёт курс — курс хранится только в операции, таблица курсов не меняется.
+    pub peer_amount: Decimal,
+    pub peer_currency: String,
 }
 
 /// Проводка: где и на сколько изменились деньги. «+» — счёт пополнился или деньги ушли на категорию
@@ -246,6 +267,9 @@ pub enum Draft {
     Transfer { from: String, to: String, amount: Decimal, to_amount: Option<Decimal>, fee: Option<Fee> },
     /// Начальный остаток счёта (может быть отрицательным).
     Opening { account: String, amount: Decimal },
+    /// Сторона перевода между проектами. `outgoing` — деньги уходят: `amount` списано со счёта вместе с комиссией;
+    /// иначе — пришли: `amount` зачислено, комиссии нет.
+    ProjectTransfer { account: String, amount: Decimal, fee: Option<Fee>, outgoing: bool, link: ProjectLink },
 }
 
 impl Draft {
@@ -255,6 +279,7 @@ impl Draft {
             Draft::Flow { income: true, .. } => TxKind::Income,
             Draft::Transfer { .. } => TxKind::Transfer,
             Draft::Opening { .. } => TxKind::Opening,
+            Draft::ProjectTransfer { .. } => TxKind::ProjectTransfer,
         }
     }
 }
@@ -265,6 +290,7 @@ pub enum Body {
     Flow { income: bool, account: String, items: Vec<Item>, refund: bool },
     Transfer { from: String, to: String, amount: Decimal, to_amount: Option<Decimal>, fee: Option<Fee> },
     Opening { account: String, amount: Decimal },
+    ProjectTransfer { account: String, amount: Decimal, fee: Option<Fee>, outgoing: bool, link: ProjectLink },
 }
 
 /// Валюта счёта — чтобы построить проводки и проверить точность сумм.
@@ -326,6 +352,8 @@ pub struct Transaction {
     /// Позиции чека (расход и доход), в порядке чека.
     pub items: Vec<Item>,
     pub postings: Vec<Posting>,
+    /// Другая сторона перевода между проектами (только у `PROJECT_TRANSFER`).
+    pub link: Option<ProjectLink>,
 }
 
 /// Данные для создания и изменения.
@@ -668,19 +696,7 @@ fn build(draft: Draft, existing: &[Item], accounts: &[AccountCurrency]) -> Resul
                 return Err(err("to_account_code", "err.same_account", &[]));
             }
             positive("amount", amount, fc)?;
-            let fee = match fee {
-                None => None,
-                Some(f) => {
-                    positive("fee_amount", f.amount, fc)?;
-                    if f.amount >= amount {
-                        return Err(err("fee_amount", "err.fee_too_big", &[]));
-                    }
-                    Some(Fee {
-                        category_code: kernel::code::code("fee_category_code", &f.category_code)?,
-                        amount: f.amount,
-                    })
-                }
-            };
+            let fee = check_fee(fee, amount, fc)?;
             let sent = amount - fee.as_ref().map(|f| f.amount).unwrap_or_default();
             let mut postings = vec![Posting::new(RefKind::Account, &from, &fc.currency, -amount)];
             if let Some(f) = &fee {
@@ -712,7 +728,42 @@ fn build(draft: Draft, existing: &[Item], accounts: &[AccountCurrency]) -> Resul
             ];
             Ok((Vec::new(), postings))
         }
+        Draft::ProjectTransfer { account: acc, amount, fee, outgoing, link } => {
+            let (acc, cur) = account("account_code", &acc, accounts)?;
+            positive("amount", amount, cur)?;
+            if link.peer_amount <= Decimal::ZERO {
+                return Err(err("to_amount", "err.positive", &[]));
+            }
+            // Счёт −, комиссия — расход отправителя, остальное ушло в другой проект. У получателя — наоборот.
+            let mut postings = Vec::new();
+            if outgoing {
+                let fee = check_fee(fee, amount, cur)?;
+                let sent = amount - fee.as_ref().map(|f| f.amount).unwrap_or_default();
+                postings.push(Posting::new(RefKind::Account, &acc, &cur.currency, -amount));
+                if let Some(f) = &fee {
+                    postings.push(Posting::new(RefKind::Category, &f.category_code, &cur.currency, f.amount));
+                }
+                postings.push(Posting::new(RefKind::System, system::INTERPROJECT, &cur.currency, sent));
+            } else {
+                if fee.is_some() {
+                    return Err(err("fee_amount", "err.fee_incoming", &[]));
+                }
+                postings.push(Posting::new(RefKind::Account, &acc, &cur.currency, amount));
+                postings.push(Posting::new(RefKind::System, system::INTERPROJECT, &cur.currency, -amount));
+            }
+            Ok((Vec::new(), postings))
+        }
     }
+}
+
+/// Комиссия перевода: больше нуля и меньше суммы списания.
+fn check_fee(fee: Option<Fee>, amount: Decimal, cur: &AccountCurrency) -> Result<Option<Fee>, Problem> {
+    let Some(f) = fee else { return Ok(None) };
+    positive("fee_amount", f.amount, cur)?;
+    if f.amount >= amount {
+        return Err(err("fee_amount", "err.fee_too_big", &[]));
+    }
+    Ok(Some(Fee { category_code: kernel::code::code("fee_category_code", &f.category_code)?, amount: f.amount }))
 }
 
 /// Главное правило двойной записи: не меньше двух проводок, без нулевых сумм, сумма по каждой
@@ -751,7 +802,9 @@ pub fn check_items(kind: TxKind, items: &[Item], postings: &[Posting]) -> Result
             }
             Ok(())
         }
-        TxKind::Transfer | TxKind::Opening if items.is_empty() && postings.iter().all(|p| p.item_id.is_none()) => {
+        TxKind::Transfer | TxKind::Opening | TxKind::ProjectTransfer
+            if items.is_empty() && postings.iter().all(|p| p.item_id.is_none()) =>
+        {
             Ok(())
         }
         _ => Err("items: only expenses and income have items".into()),
@@ -776,6 +829,7 @@ impl Transaction {
             place_code: None,
             items: Vec::new(),
             postings: Vec::new(),
+            link: None,
         };
         t.change(data, accounts)?;
         Ok(t)
@@ -788,6 +842,13 @@ impl Transaction {
         if kind == TxKind::Opening && data.plan.is_some() {
             return Err(err("plan_id", "err.opening_plan", &[]));
         }
+        if kind == TxKind::ProjectTransfer && data.plan.is_some() {
+            return Err(err("plan_id", "err.project_transfer_plan", &[]));
+        }
+        let link = match &data.body {
+            Draft::ProjectTransfer { link, .. } => Some(link.clone()),
+            _ => None,
+        };
         let place_code = match kind {
             TxKind::Expense | TxKind::Income => data
                 .place_code
@@ -796,7 +857,7 @@ impl Transaction {
                 .filter(|v| !v.is_empty())
                 .map(|v| kernel::code::code("place_code", v))
                 .transpose()?,
-            TxKind::Transfer | TxKind::Opening => None,
+            TxKind::Transfer | TxKind::Opening | TxKind::ProjectTransfer => None,
         };
         let (items, postings) = build(data.body, &self.items, accounts)?;
         check_balanced(&postings)
@@ -809,6 +870,7 @@ impl Transaction {
         self.place_code = place_code;
         self.items = items;
         self.postings = postings;
+        self.link = link;
         Ok(())
     }
 
@@ -835,6 +897,18 @@ impl Transaction {
                 }
             }
             TxKind::Opening => Body::Opening { account: first.0, amount: first.1 },
+            TxKind::ProjectTransfer => Body::ProjectTransfer {
+                account: first.0,
+                amount: first.1.abs(),
+                fee: cats.map(|p| Fee { category_code: p.ref_code.clone(), amount: p.amount }).next(),
+                outgoing: first.1 < Decimal::ZERO,
+                link: self.link.clone().unwrap_or_else(|| ProjectLink {
+                    transfer_id: Uuid::nil(),
+                    peer_project_id: Uuid::nil(),
+                    peer_amount: Decimal::ZERO,
+                    peer_currency: String::new(),
+                }),
+            },
         }
     }
 
@@ -860,6 +934,13 @@ impl Transaction {
             TxKind::Opening => {
                 self.postings.iter().find(|p| p.ref_kind == RefKind::Account).map(|p| p.amount).unwrap_or_default()
             }
+            // Сторона перевода между проектами: списано (вместе с комиссией) или зачислено.
+            TxKind::ProjectTransfer => self
+                .postings
+                .iter()
+                .find(|p| p.ref_kind == RefKind::Account)
+                .map(|p| p.amount.abs())
+                .unwrap_or_default(),
         }
     }
 

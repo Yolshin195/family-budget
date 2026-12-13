@@ -24,8 +24,10 @@ pub use domain::AccountCurrency;
 pub use ports::Deps;
 pub use ports::{
     AccountInfo, AccountsLookup, BudgetView, CategoriesLookup, CategoryInfo, CategoryLimit, CategoryRef, ExchangeLine,
-    FactLine, Payment, PeopleLookup, PersonInfo, PlaceInfo, PlacesLookup, PlanOccurrence, PlansLookup,
+    FactLine, Payment, PeerProject, PeopleLookup, PersonInfo, PlaceInfo, PlacesLookup, PlanOccurrence, PlansLookup,
+    ProjectsLookup,
 };
+pub use service::Actor;
 /// Use cases фичи. Другие фичи получают к ним доступ только через свои порты и адаптеры в app/wiring.
 pub use service::TransactionService as Service;
 

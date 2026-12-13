@@ -104,6 +104,7 @@ fn input_from(d: TxDraft) -> ::transactions::dto::TransactionInput {
         discount_total: d.discount_total,
         lines: Vec::new(),
         to_account_code: d.to_account_code,
+        to_project_id: None,
         amount: d.amount,
         to_amount: d.to_amount,
         fee_category_code: d.fee_category_code,

@@ -12,17 +12,35 @@ use kernel::web::Choice;
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
+use crate::domain::ProjectLink;
 use crate::domain::{
     Body, Description, Draft, ExternalRef, ItemDraft, ItemsDraft, RefDraft, RefKind, RefLink, Transaction,
     TransactionData, TxKind,
 };
 use crate::dto::{
     ExternalRefDto, ExternalRefFoundDto, ExternalRefInput, ItemInput, ListQuery, QuickAccountDto, QuickCategoryDto,
-    QuickDefaultsDto, QuickPlaceDto, TransactionDto, TransactionInput, TranslationInput, recipient_of,
+    QuickDefaultsDto, QuickPlaceDto, Side, TransactionDto, TransactionInput, TranslationInput, recipient_of,
 };
 use crate::ports::{
     CategoryInfo, Deps, ExchangeLine, FactLine, Filter, Payment, PersonInfo, PlaceInfo, TransactionRepository, taken,
 };
+
+/// Кто вносит перевод между проектами: пользователь, проект, откуда уходят деньги, и как подтверждён вход.
+#[derive(Debug, Clone, Copy)]
+pub struct Actor {
+    pub user_id: Uuid,
+    pub project_id: Uuid,
+    /// Вход был со вторым фактором — нужен, если проект зачисления требует 2FA.
+    pub mfa: bool,
+    /// Запрос по API-токену: токен выдан на один проект, в другой он не пишет.
+    pub via_token: bool,
+}
+
+impl From<&kernel::auth::Session> for Actor {
+    fn from(s: &kernel::auth::Session) -> Self {
+        Self { user_id: s.user_id, project_id: s.project_id, mfa: s.mfa, via_token: s.via_token }
+    }
+}
 
 /// Частых категорий в форме быстрого расхода.
 pub const FREQUENT: usize = 6;
@@ -106,6 +124,81 @@ impl TransactionService {
             },
             Err(e) => Err(conflict(e, &item)),
         }
+    }
+
+    /// Перевод в другой проект пользователя: в каждом проекте — своя операция, обе записываются вместе или ни одной.
+    /// Отправитель: счёт − (с комиссией), комиссия — расход, остальное — системный счёт «Между проектами».
+    /// Получатель: счёт +, «Между проектами» −. Курс — только в операциях (сумма другой стороны), таблица курсов не
+    /// меняется. Дальше стороны независимы: правка и удаление одной другую не трогают.
+    pub async fn create_project_transfer(&self, actor: Actor, input: TransactionInput) -> AppResult<TransactionDto> {
+        if actor.via_token {
+            return Err(AppError::Forbidden(tr("err.project_transfer_session", &[])));
+        }
+        let from = actor.project_id;
+        let to = input.to_project_id.ok_or_else(|| err("to_account_code", "err.project_required", &[]))?;
+        if to == from {
+            return Err(err("to_account_code", "err.same_project", &[]).into());
+        }
+        let peer = self.deps.projects.get(actor.user_id, to).await?.ok_or_else(|| {
+            AppError::from(Problem::new(codes::NOT_FOUND, "to_account_code", tr("err.project_not_found", &[])))
+        })?;
+        if !peer.can_write {
+            return Err(err("to_account_code", "err.project_read_only", &[("name", &peer.name)]).into());
+        }
+        if peer.require_2fa && !actor.mfa {
+            return Err(err("to_account_code", "err.project_2fa", &[("name", &peer.name)]).into());
+        }
+        let to_account = input
+            .to_account_code
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| err("to_account_code", "err.project_required", &[]))?;
+        let got = input.to_amount.ok_or_else(|| err("to_amount", "err.peer_amount_required", &[]))?;
+        if input.plan_id.is_some() || input.plan_date.is_some() {
+            return Err(err("plan_id", "err.project_transfer_plan", &[]).into());
+        }
+        let transfer_id = Uuid::new_v4();
+        let link = |peer_project_id: Uuid, peer_amount: Decimal, peer_currency: String| ProjectLink {
+            transfer_id,
+            peer_project_id,
+            peer_amount,
+            peer_currency,
+        };
+        // Своя сторона; валюта другой стороны станет известна после её проверки.
+        let peer_input = TransactionInput {
+            occurred_on: input.occurred_on,
+            tx_kind: TxKind::ProjectTransfer.as_str().to_string(),
+            account_code: to_account,
+            amount: Some(got),
+            description: input.description.clone(),
+            description_lang: input.description_lang.clone(),
+            description_ru: input.description_ru.clone(),
+            description_en: input.description_en.clone(),
+            description_th: input.description_th.clone(),
+            ..Default::default()
+        };
+        let accounts = self.deps.accounts.currencies(from).await?;
+        let side = Side { outgoing: true, link: link(to, got, String::new()) };
+        let mut mine = Transaction::create(from, actor.user_id, input.into_domain_with(Some(side))?, &accounts)?;
+        self.check_refs(from, &mine, None).await?;
+        let sent = match mine.body() {
+            Body::ProjectTransfer { amount, fee, .. } => amount - fee.map(|f| f.amount).unwrap_or_default(),
+            _ => mine.total(),
+        };
+        let side = Side { outgoing: false, link: link(from, sent, mine.currency().to_string()) };
+        let peer_accounts = self.deps.accounts.currencies(to).await?;
+        // Ошибки стороны получателя — у полей «Куда» и «Зачислено» формы отправителя.
+        let theirs = Transaction::create(to, actor.user_id, peer_input.into_domain_with(Some(side))?, &peer_accounts)
+            .map_err(peer_field)?;
+        self.check_refs(to, &theirs, None).await.map_err(|e| match e {
+            AppError::Invalid(p) => AppError::Invalid(peer_field(p)),
+            e => e,
+        })?;
+        if let Some(l) = mine.link.as_mut() {
+            l.peer_currency = theirs.currency().to_string();
+        }
+        self.repo.insert_pair(&mine, &theirs).await?;
+        self.dto(mine).await
     }
 
     /// Операция, которую создала или подтвердила внешняя запись; связи нет — `None`, операция удалена — ошибка.
@@ -251,7 +344,23 @@ impl TransactionService {
         let before = item.clone();
         self.apply_place(project_id, &mut input, before.place_code.as_deref()).await?;
         let people = self.check_header_person(project_id, &input, Some(&before)).await?;
-        let data = input.into_domain()?;
+        // Перевод между проектами правится только своей стороной: направление и другая сторона остаются.
+        let pt = Some(TxKind::ProjectTransfer);
+        let side = match (before.tx_kind == TxKind::ProjectTransfer, TxKind::parse(&input.tx_kind) == pt) {
+            (false, false) => None,
+            // Сумму другой стороны в своей записи можно поправить (`to_amount`) — курс хранится только здесь.
+            (true, true) => match before.body() {
+                Body::ProjectTransfer { outgoing, mut link, .. } => {
+                    if let Some(v) = input.to_amount {
+                        link.peer_amount = v;
+                    }
+                    Some(Side { outgoing, link })
+                }
+                _ => None,
+            },
+            _ => return Err(err("tx_kind", "err.project_transfer_kind", &[]).into()),
+        };
+        let data = input.into_domain_with(side)?;
         let accounts = self.deps.accounts.currencies(project_id).await?;
         item.change(data, &accounts)?;
         self.check_refs(project_id, &item, Some(&before)).await?;
@@ -716,7 +825,9 @@ impl TransactionService {
             Body::Transfer { from, to, .. } => {
                 (vec![("account_code", from.clone()), ("to_account_code", to.clone())], "EXPENSE")
             }
-            Body::Opening { account, .. } => (vec![("account_code", account.clone())], "EXPENSE"),
+            Body::Opening { account, .. } | Body::ProjectTransfer { account, .. } => {
+                (vec![("account_code", account.clone())], "EXPENSE")
+            }
         };
         for (field, code) in account_fields {
             if !kept(RefKind::Account, &code) && !self.deps.accounts.exists(project_id, &code).await? {
@@ -731,7 +842,7 @@ impl TransactionService {
                 .enumerate()
                 .map(|(i, x)| (format!("items[{}].category_code", i + 1), x.category_code))
                 .collect(),
-            Body::Transfer { fee, .. } => {
+            Body::Transfer { fee, .. } | Body::ProjectTransfer { fee, .. } => {
                 fee.into_iter().map(|f| ("fee_category_code".to_string(), f.category_code)).collect()
             }
             Body::Opening { .. } => Vec::new(),
@@ -849,6 +960,16 @@ fn tr(key: &str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
 
 fn err(field: &str, key: &str, args: &[(&str, &dyn std::fmt::Display)]) -> Problem {
     Problem::validation(field, tr(key, args))
+}
+
+/// Ошибка стороны получателя перевода между проектами — у полей проекта зачисления в форме отправителя.
+fn peer_field(mut p: Problem) -> Problem {
+    p.field = match p.field.as_str() {
+        "account_code" => "to_account_code".into(),
+        "amount" => "to_amount".into(),
+        _ => p.field,
+    };
+    p
 }
 
 fn not_found(id: Uuid) -> AppError {

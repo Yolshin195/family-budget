@@ -249,3 +249,21 @@ impl ::transactions::PeopleLookup for PeopleLookupAdapter {
         Ok(Vec::new())
     }
 }
+
+/// Проекты пользователя для перевода между проектами — через порт ядра `Memberships` (фича `projects`).
+pub struct ProjectsLookupAdapter(pub Arc<dyn kernel::auth::Memberships>);
+
+#[async_trait]
+impl ::transactions::ProjectsLookup for ProjectsLookupAdapter {
+    async fn get(&self, user_id: Uuid, project_id: Uuid) -> AppResult<Option<::transactions::PeerProject>> {
+        // `session` при чужом проекте отдаёт проект по умолчанию — поэтому сверяем id.
+        Ok(self.0.session(user_id, Some(project_id)).await?.filter(|s| s.project_id == project_id).map(|s| {
+            ::transactions::PeerProject {
+                id: s.project_id,
+                name: s.project_name,
+                can_write: s.role >= kernel::auth::Role::Editor,
+                require_2fa: s.require_2fa,
+            }
+        }))
+    }
+}

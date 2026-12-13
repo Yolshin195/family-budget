@@ -93,6 +93,17 @@ impl TransactionRepository for InMemoryTransactionRepository {
         Ok(())
     }
 
+    async fn insert_pair(&self, a: &Transaction, b: &Transaction) -> AppResult<()> {
+        balanced(a)?;
+        balanced(b)?;
+        let mut rows = self.rows.lock().unwrap();
+        check_unique(&rows, a)?;
+        check_unique(&rows, b)?;
+        rows.push(a.clone());
+        rows.push(b.clone());
+        Ok(())
+    }
+
     async fn insert_ref(&self, r: &ExternalRef) -> AppResult<()> {
         let mut refs = self.refs.lock().unwrap();
         check_ref(&refs, r)?;

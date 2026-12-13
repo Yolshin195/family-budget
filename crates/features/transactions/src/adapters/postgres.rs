@@ -11,13 +11,16 @@ use rust_decimal::Decimal;
 use sqlx::{PgPool, Postgres, Transaction as SqlTx};
 use uuid::Uuid;
 
-use crate::domain::{Description, ExternalRef, Item, Posting, RefKind, RefLink, Transaction, TxKind, Unit, system};
+use crate::domain::{
+    Description, ExternalRef, Item, Posting, ProjectLink, RefKind, RefLink, Transaction, TxKind, Unit, system,
+};
 use crate::ports::{ExchangeLine, FactLine, Filter, Payment, QuickStats, TransactionRepository, taken};
 
 macro_rules! columns {
     () => {
         "id, project_id, occurred_on, tx_kind, description, description_lang, \
-                       description_ru, description_en, description_th, created_by, plan_id, plan_date, place_code"
+                       description_ru, description_en, description_th, created_by, plan_id, plan_date, place_code, \
+                       transfer_id, peer_project_id, peer_amount, peer_currency"
     };
 }
 /// Транзакция с проводкой на счёт $N.
@@ -114,6 +117,10 @@ struct Row {
     plan_id: Option<Uuid>,
     plan_date: Option<NaiveDate>,
     place_code: Option<String>,
+    transfer_id: Option<Uuid>,
+    peer_project_id: Option<Uuid>,
+    peer_amount: Option<Decimal>,
+    peer_currency: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -222,6 +229,12 @@ impl Row {
             place_code: self.place_code,
             items,
             postings,
+            link: match (self.transfer_id, self.peer_project_id, self.peer_amount, self.peer_currency) {
+                (Some(transfer_id), Some(peer_project_id), Some(peer_amount), Some(peer_currency)) => {
+                    Some(ProjectLink { transfer_id, peer_project_id, peer_amount, peer_currency })
+                }
+                _ => None,
+            },
         })
     }
 }
@@ -233,6 +246,7 @@ fn unique(e: sqlx::Error) -> AppError {
             Some("fb_transactions_plan_uniq") => return AppError::Conflict(taken::PLAN.into()),
             Some("fb_transactions_opening_uniq") => return AppError::Conflict(taken::OPENING.into()),
             Some("fb_external_refs_key") => return AppError::Conflict(taken::EXTERNAL_REF.into()),
+            Some("fb_transactions_transfer_uniq") => return AppError::Conflict(taken::PROJECT_TRANSFER.into()),
             _ => {}
         }
     }
@@ -248,7 +262,8 @@ async fn insert_header(tx: &mut SqlTx<'_, Postgres>, item: &Transaction) -> AppR
     sqlx::query(
         "INSERT INTO fb_transactions (id, project_id, occurred_on, tx_kind, description, description_lang, \
          description_ru, description_en, description_th, created_by, plan_id, plan_date, opening_account, \
-         account_code, total, refund, place_code) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+         account_code, total, refund, place_code, transfer_id, peer_project_id, peer_amount, peer_currency) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)",
     )
     .bind(item.id)
     .bind(item.project_id)
@@ -267,6 +282,10 @@ async fn insert_header(tx: &mut SqlTx<'_, Postgres>, item: &Transaction) -> AppR
     .bind(item.total())
     .bind(item.refund())
     .bind(&item.place_code)
+    .bind(item.link.as_ref().map(|l| l.transfer_id))
+    .bind(item.link.as_ref().map(|l| l.peer_project_id))
+    .bind(item.link.as_ref().map(|l| l.peer_amount))
+    .bind(item.link.as_ref().map(|l| l.peer_currency.as_str()))
     .execute(&mut **tx)
     .await
     .map_err(unique)?;
@@ -374,6 +393,17 @@ impl TransactionRepository for PostgresTransactionRepository {
         Ok(())
     }
 
+    async fn insert_pair(&self, a: &Transaction, b: &Transaction) -> AppResult<()> {
+        // Обе стороны — в одной SQL-транзакции: ошибка любой откатывает обе. Баланс проводок каждой проверяет триггер.
+        let mut tx = self.pool.begin().await?;
+        for item in [a, b] {
+            insert_header(&mut tx, item).await?;
+            write_postings(&mut tx, item).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     async fn insert_ref(&self, r: &ExternalRef) -> AppResult<()> {
         write_ref(&self.pool, r).await
     }
@@ -404,7 +434,8 @@ impl TransactionRepository for PostgresTransactionRepository {
         let res = sqlx::query(
             "UPDATE fb_transactions SET occurred_on = $3, tx_kind = $4, description = $5, description_lang = $6, \
              description_ru = $7, description_en = $8, description_th = $9, plan_id = $10, plan_date = $11, \
-             opening_account = $12, account_code = $13, total = $14, refund = $15, place_code = $16 WHERE project_id = $1 AND id = $2",
+             opening_account = $12, account_code = $13, total = $14, refund = $15, place_code = $16, transfer_id = $17, \
+             peer_project_id = $18, peer_amount = $19, peer_currency = $20 WHERE project_id = $1 AND id = $2",
         )
         .bind(item.project_id)
         .bind(item.id)
@@ -422,6 +453,10 @@ impl TransactionRepository for PostgresTransactionRepository {
         .bind(item.total())
         .bind(item.refund())
         .bind(&item.place_code)
+        .bind(item.link.as_ref().map(|l| l.transfer_id))
+        .bind(item.link.as_ref().map(|l| l.peer_project_id))
+        .bind(item.link.as_ref().map(|l| l.peer_amount))
+        .bind(item.link.as_ref().map(|l| l.peer_currency.as_str()))
         .execute(&mut *tx)
         .await
         .map_err(unique)?;
