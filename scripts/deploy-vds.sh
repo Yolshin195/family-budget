@@ -277,17 +277,32 @@ docker_log_rotation() {
   ok "логи контейнеров: не больше 5 файлов по 20 МБ ($daemon)"
 }
 
+# Caddy сам получает и продлевает сертификаты Let's Encrypt (ECDSA P-256 по умолчанию, досрочно — по ARI) и при
+# каждом продлении берёт ту цепочку, что выдаёт Let's Encrypt: новые промежуточные сертификаты и корни приходят без
+# обновления Caddy. Версия закреплена (apt-mark hold), обновление — только через PR от Renovate, не раньше чем через
+# 5 дней после выпуска (защита от подменённого релиза). После слияния такого PR — повторный запуск install.
+# renovate: datasource=github-releases depName=caddyserver/caddy
+CADDY_VERSION=2.11.9
+
 install_caddy() {
   step "Caddy (шаг 5)"
-  if command -v caddy >/dev/null; then info "уже установлен"; return; fi
-  apt-get -yq install debian-keyring debian-archive-keyring apt-transport-https
-  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
-    | gpg --batch --yes --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
-  chmod o+r /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.list.d/caddy-stable.list
-  apt-get update -q
-  apt-get -yq install caddy
-  ok "$(caddy version | cut -d' ' -f1)"
+  if [ ! -f /etc/apt/sources.list.d/caddy-stable.list ]; then
+    apt-get -yq install debian-keyring debian-archive-keyring apt-transport-https
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
+      | gpg --batch --yes --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
+    chmod o+r /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.list.d/caddy-stable.list
+  fi
+  if [ "$(dpkg-query -W -f '${Version}' caddy 2>/dev/null)" = "$CADDY_VERSION" ]; then
+    info "уже установлен $CADDY_VERSION"
+  else
+    apt-get update -q
+    # Свой /etc/caddy/Caddyfile при смене версии не заменяем.
+    apt-get -yq -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --allow-downgrades \
+      --allow-change-held-packages install "caddy=$CADDY_VERSION"
+  fi
+  apt-mark hold caddy >/dev/null
+  ok "$(caddy version | cut -d' ' -f1), закреплён (apt-mark hold)"
 }
 
 install_repo() {
@@ -775,6 +790,9 @@ logs_limited() {
     case $log in "json-file "?* | "local "* | "journald "*) ;; *) return 1 ;; esac
   done
 }
+caddy_pinned() {
+  [ "$(dpkg-query -W -f '${Version}' caddy)" = "$CADDY_VERSION" ] && apt-mark showhold | grep -qx caddy
+}
 ports_local() {
   ! ss -Htln | awk '{ print $4 }' | grep -E ':(8080|8443|5432)$' | grep -vE '^(127\.0\.0\.1|\[::1\]):' >/dev/null
 }
@@ -791,6 +809,7 @@ cmd_check() {
   check_item "HTTPS с заголовком Strict-Transport-Security" has_hsts "$base/"
   check_item "порты 8080, 8443, 5432 — только на 127.0.0.1" ports_local
   check_item "логи контейнеров с ротацией (шаг 4.2)" logs_limited
+  check_item "Caddy $CADDY_VERSION закреплён (шаг 5)" caddy_pinned
   check_item "резервные копии настроены (BACKUP_AGE_RECIPIENT)" test -n "$(env_get BACKUP_AGE_RECIPIENT)"
   if systemctl is-enabled --quiet "$UPDATE_UNIT.timer" 2>/dev/null; then
     check_item "автообновление: последняя проверка без ошибок" test "$(systemctl show -P Result "$UPDATE_UNIT.service")" = success

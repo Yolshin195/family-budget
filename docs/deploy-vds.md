@@ -315,8 +315,23 @@ curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
   | sudo tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null
 sudo chmod o+r /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.list.d/caddy-stable.list
 sudo apt update
-sudo apt install -y caddy
+# renovate: datasource=github-releases depName=caddyserver/caddy
+CADDY_VERSION=2.11.9
+sudo apt install -y "caddy=$CADDY_VERSION"
+sudo apt-mark hold caddy     # не обновлять вместе с системой
+caddy version
 ```
+
+Версия Caddy закреплена: релиз, подменённый при атаке на цепочку поставки, не приедет на сервер сам. Сертификаты
+от этого не страдают. Caddy сам выбирает тип ключа (сейчас ECDSA P-256), при каждом продлении берёт ту цепочку,
+которую выдаёт Let's Encrypt, и по ARI продлевает досрочно, если Let's Encrypt этого просит (например, при
+отзыве). Новые промежуточные сертификаты и корни приходят без обновления Caddy.
+
+Новую версию предлагает Renovate отдельным PR — не раньше чем через 5 дней после выпуска (`renovate.json`). Перед
+слиянием прочитайте release notes. После слияния на сервере: `git pull` и
+`sudo bash scripts/deploy-vds.sh install vds.conf` или вручную
+`sudo apt install -y --allow-change-held-packages caddy=<версия>`. Срочное исправление уязвимости ставьте так же
+вручную, не дожидаясь Renovate.
 
 Сам конфиг — на шаге 9, когда будут готовы домены и `.env`.
 
@@ -550,7 +565,12 @@ ${DOMAIN} {
 }
 ```
 
-В логе должно появиться `certificate obtained successfully` для обоих доменов. Сжатие, HSTS, CSP и остальные заголовки
+В Caddyfile нет директивы `tls`, путей к сертификатам и ключам, `key_type` и `preferred_chains` — и не
+добавляйте их: тогда Caddy сам выпускает, продлевает и меняет сертификаты, а тип ключа и цепочку выбирают Caddy
+и Let's Encrypt. Сертификаты и ключи лежат в `/var/lib/caddy/.local/share/caddy`, копировать их никуда не нужно.
+
+В логе должно появиться `certificate obtained successfully` для обоих доменов. Цепочка, издатель и тип ключа:
+`scripts/check-cert.sh <домен>` (подробнее — в README, раздел «Продакшен»). Сжатие, HSTS, CSP и остальные заголовки
 безопасности ставит само приложение. Caddy перезаписывает `X-Forwarded-For` реальным IP клиента, поэтому
 `TRUST_PROXY=1` безопасен. Пока контейнеры не запущены, Caddy будет отвечать `502` — это нормально.
 
