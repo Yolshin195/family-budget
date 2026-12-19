@@ -1,5 +1,5 @@
-# Проверки на каждый PR (ТЗ, раздел 13): тесты, линтеры, уязвимые зависимости (cargo audit, cargo deny),
-# сканирование образа (Trivy), OWASP ZAP baseline — без предупреждений уровней High и Medium.
+# Проверки на каждый PR (ТЗ, раздел 13): тесты, линтеры, сканирование образа (Trivy), OWASP ZAP baseline —
+# без предупреждений уровней High и Medium. Уязвимые зависимости (cargo audit, cargo deny) — audit.yml: на PR и в main.
 #
 # - Линтеры — те же, что make lint: rustfmt и clippy (предупреждения — ошибки), shellcheck, actionlint, hadolint, ruff.
 #   Версии линтеров скриптов — в Makefile; Rust — stable, как у тестов: новый clippy может найти новое, это
@@ -78,22 +78,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: make lint-scripts ENGINE=docker
-
-  audit:
-    name: Dependency audit
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      # Готовый бинарник из GitHub Releases: rustsec/audit-check собирал cargo-audit из исходников (~2 мин).
-      # Принятые риски — .cargo/audit.toml.
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-audit
-      - run: cargo audit
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check advisories bans licenses sources
 
   image:
     name: Image scan (Trivy)

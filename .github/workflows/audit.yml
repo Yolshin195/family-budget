@@ -1,0 +1,40 @@
+# Уязвимые зависимости (база RustSec): на каждый PR и на каждый пуш в main. Найденная уязвимость роняет проверку.
+#
+# - Отдельно от ci.yml: тот на main не запускается (тесты и образ там — в docker-publish.yml), а аудит нужен и
+#   там — смерженный Cargo.lock проверяется сразу, не дожидаясь еженедельного security-scan.yml.
+# - Без фильтра путей: новая запись в RustSec появляется независимо от изменений, а прогон занимает меньше минуты.
+# - cargo audit падает на уязвимостях (vulnerability); unmaintained/unsound — предупреждения.
+#   cargo deny дополнительно запрещает yanked-версии, проверяет лицензии, дубли и источники пакетов (deny.toml).
+# - Принятые риски — с обоснованием и датой пересмотра: .cargo/audit.toml (cargo audit) и deny.toml (cargo deny).
+#   Красный прогон — обновить крейт в Cargo.lock (или смержить PR от Renovate).
+name: Dependency audit
+
+on:
+  pull_request: {}
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# В PR новый пуш отменяет незаконченный прогон; на main каждый коммит проверяется до конца.
+concurrency:
+  group: audit-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # Готовый бинарник из GitHub Releases: rustsec/audit-check собирал cargo-audit из исходников (~2 мин).
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories bans licenses sources

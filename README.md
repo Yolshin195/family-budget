@@ -114,8 +114,9 @@ gh attestation verify oci://ghcr.io/yolshin195/family-budget:latest -R Yolshin19
 CSP без `unsafe-inline`/`unsafe-eval` (все скрипты — файлы со своего домена), HSTS, `frame-ancestors 'none'`,
 `nosniff`, `Referrer-Policy`, `Permissions-Policy`, CORS только для своего домена, тело ≤ 64 КБ, таймаут 15 с,
 лимит запросов на сессию и токен, личные API-токены с правами, журнал безопасности (1 год), требование 2FA от
-участников проекта (по `amr`), «чужой проект → 404» во всех фичах. CI на каждый PR: тесты, `cargo audit`,
-`cargo deny`, Trivy, OWASP ZAP baseline (`.github/workflows/ci.yml`); раз в неделю — `cargo audit`, `cargo deny` и
+участников проекта (по `amr`), «чужой проект → 404» во всех фичах. CI на каждый PR: тесты, Trivy,
+OWASP ZAP baseline (`.github/workflows/ci.yml`); на каждый PR и пуш в main — `cargo audit` и `cargo deny`
+(`.github/workflows/audit.yml`, уязвимость роняет проверку); раз в неделю — `cargo audit`, `cargo deny` и
 Trivy по опубликованному образу (`.github/workflows/security-scan.yml`); Renovate (`renovate.json`).
 
 Задержка новых версий зависимостей — 5 дней: Renovate не предлагает версию младше (`minimumReleaseAge`, кроме
