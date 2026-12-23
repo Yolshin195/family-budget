@@ -5,13 +5,13 @@ import math
 from pathlib import Path
 
 OUT = Path(__file__).parent
-INK = "#1e1b4b"
-CREAM, CREAM_D = "#fff1dc", "#f6dcb8"
-PINK = "#fb9a9a"
-ADULT = ["#4338ca", "#4f46e5", "#5b52e8"]
-BABY = ["#818cf8", "#8f99fa", "#a5b4fc"]
-ACCENTS = ["#f59e0b", "#10b981", "#fb7185"]  # цвета полос лимитов
-EDGE = {"a": "#312e81", "b": "#5f63d8"}
+INK = "#3b2a2a"
+CREAM, CREAM_D = "#fff4e3", "#f3d9b8"
+PINK = "#f59a86"
+ADULT = ["#e08447", "#e78e50", "#ec9859"]
+BABY = ["#f6c471", "#f8cb7e", "#fad28b"]
+BRAND, BRAND_D = "#4f46e5", "#312e81"  # фирменный индиго — только в вещах
+EDGE = {"a": "#a9562a", "b": "#c98a35"}
 
 
 def ell(x, y, rx, ry, fill, extra=""):
@@ -29,14 +29,13 @@ def group(content, x=0, y=0, s=1.0, r=0):
 
 def scale(x, y, ang, w, h, fill, edge):
     """Чешуйка: основание в (x, y), кончик смотрит под углом ang (градусы, 0 — вправо)."""
-    d = f"M{-w * 0.46:.1f} 0C{-w * 0.6:.1f} {h * 0.62:.1f} {-w * 0.42:.1f} {h:.1f} 0 {h:.1f}C{w * 0.42:.1f} {h:.1f} {w * 0.6:.1f} {h * 0.62:.1f} {w * 0.46:.1f} 0Z"  # noqa: E501
-    shine = f"M{-w * 0.26:.1f} {h * 0.58:.1f}Q{-w * 0.24:.1f} {h * 0.78:.1f} {-w * 0.04:.1f} {h * 0.82:.1f}"
-    return (
-        f'<g transform="translate({x:.1f} {y:.1f}) rotate({ang - 90:.1f})">'
-        + path(d, fill, edge, 3.5)
-        + path(shine, "none", "#fff", 3.5, 'opacity=".35"')
-        + "</g>"
+    d = (
+        f"M0 {-h * 0.12:.1f}C{-w * 0.34:.1f} {-h * 0.12:.1f} {-w * 0.5:.1f} {h * 0.12:.1f} {-w * 0.52:.1f} {h * 0.44:.1f}"  # noqa: E501
+        f"C{-w * 0.52:.1f} {h * 0.8:.1f} {-w * 0.3:.1f} {h:.1f} 0 {h:.1f}"
+        f"C{w * 0.3:.1f} {h:.1f} {w * 0.52:.1f} {h * 0.8:.1f} {w * 0.52:.1f} {h * 0.44:.1f}"
+        f"C{w * 0.5:.1f} {h * 0.12:.1f} {w * 0.34:.1f} {-h * 0.12:.1f} 0 {-h * 0.12:.1f}Z"
     )
+    return f'<g transform="translate({x:.1f} {y:.1f}) rotate({ang - 90:.1f})">' + path(d, fill, edge, 3.5) + "</g>"
 
 
 def ring(cx, cy, rx, ry, a0, a1, n, w, h, pal, edge, shift=0, accents=(), droop=0.0):
@@ -74,7 +73,7 @@ def tail(pts, w0, w1, rows, pal, edge, accents=()):
         _, x, y, a = min(line, key=lambda p: abs(p[0] - r * step))
         width = w0 + (w1 - w0) * r / (rows - 1)
         n = 1 if r == rows - 1 else 2 + r % 2
-        sw = width / n * (1.2 if n > 1 else 1.05)
+        sw = width / n * (1.2 if n > 1 else 1.0)
         for i in sorted(range(n), key=lambda i: -abs(i - (n - 1) / 2)):
             off = (i - (n - 1) / 2) * width / n
             fill = dict(accents).get((r, i), pal[(i + r) % 3])
@@ -103,18 +102,26 @@ def eyes(mood):
         else:
             big = 1.12 if mood == "oops" else 1
             o.append(ell(x, -4, 30 * big, 36 * big, INK))
-            o.append(ell(x, 12, 20 * big, 17 * big, "#4f46e5", 'opacity=".75"'))
+            o.append(ell(x, 12, 20 * big, 17 * big, "#8a5a3c", 'opacity=".7"'))
             o.append(ell(x + 10, -19, 11 * big, 12 * big, "#fff") + ell(x - 10, 12, 5.5, 5.5, "#fff"))
+    if mood == "sly":  # косится на малыша, бровь домиком
+        o = []
+        for x, ry in ((-66, 36), (66, 31)):
+            o.append(ell(x, 0, 34, ry, "#fff", f'stroke="{INK}" stroke-width="5"'))
+            o.append(ell(x + 12, 8, 18, 20, INK) + ell(x + 18, 1, 6, 7, "#fff"))
+        o.append(path("M-98 -56Q-70 -82 -38 -62M36 -44Q66 -52 98 -34", "none", INK, 10))
+    if mood == "wink":
+        o.append(path("M-98 -58Q-70 -82 -40 -62", "none", INK, 10))
     if mood == "oops":
         o.append(path("M-104 -62Q-82 -78 -60 -72M104 -62Q82 -78 60 -72", "none", INK, 8))
     return "".join(o)
 
 
 def face(mood, e):
-    """Мордочка: широкие щёки сходятся в длинный носик — главная примета панголина."""
+    """Мордочка: широкие щёки и мягкий вытянутый носик без острых углов."""
     o = [
         path(
-            "M0 -62C38 -108 142 -92 148 -8C152 54 104 84 68 108C46 124 42 164 0 164C-42 164 -46 124 -68 108C-104 84 -152 54 -148 -8C-142 -92 -38 -108 0 -62Z",  # noqa: E501
+            "M0 -70C38 -108 146 -94 150 -2C153 62 118 88 86 104C62 118 52 148 0 148C-52 148 -62 118 -86 104C-118 88 -153 62 -150 -2C-146 -94 -38 -108 0 -70Z",  # noqa: E501
             CREAM,
             e,
             3.5,
@@ -122,29 +129,28 @@ def face(mood, e):
     ]
     o.append(ell(-100, 46, 25, 16, PINK, 'opacity=".6"') + ell(100, 46, 25, 16, PINK, 'opacity=".6"'))
     o.append(eyes(mood))
-    o.append(path("M-24 58Q0 50 24 58M-18 74Q0 68 18 74", "none", CREAM_D, 6))
-    o.append(ell(0, 108, 23, 16, INK) + ell(-7, 102, 7, 4, "#fff", 'opacity=".75"'))
+    o.append(ell(0, 100, 62, 46, "#ffe6c6"))
+    o.append(ell(0, 76, 29, 20, INK) + ell(-9, 69, 8, 5, "#fff", 'opacity=".75"'))
     if mood == "oops":
-        o.append(ell(0, 142, 8, 10, "#9f1239"))
+        o.append(ell(0, 122, 11, 13, "#9f3a35"))
     elif mood == "sleep":
-        o.append(path("M-10 140Q0 147 10 140", "none", INK, 6))
+        o.append(path("M-14 116Q0 126 14 116", "none", INK, 6))
     elif mood in ("happy", "open"):
         o.append(
-            path("M-19 132Q0 139 19 132Q15 157 0 157Q-15 157 -19 132Z", "#9f1239", INK, 5) + ell(0, 150, 8, 5, PINK)
+            path("M-30 108Q0 118 30 108Q24 140 0 140Q-24 140 -30 108Z", "#9f3a35", INK, 5) + ell(0, 131, 13, 6, PINK)
         )
-    else:
-        o.append(path("M-18 134Q-9 146 0 135Q9 146 18 134", "none", INK, 6))
+    else:  # ухмылка набок
+        o.append(path("M-20 118Q8 132 38 104M31 99Q41 100 44 109", "none", INK, 7))
     return "".join(o)
 
 
 def head(mood="open", baby=False):
     """Голова: капюшон из чешуи, ушки, мордочка."""
     pal, e = (BABY, EDGE["b"]) if baby else (ADULT, EDGE["a"])
-    acc = [] if baby else [(2, ACCENTS[0])]
     o = [ell(0, -16, 164, 146, pal[0])]
-    o.append(ring(0, -10, 124, 112, 164, 376, 10, 84, 66, pal, e, 0))
-    o.append(ring(0, -8, 98, 82, 176, 364, 8, 84, 62, pal, e, 1, acc))
-    o.append(ring(0, -8, 60, 44, 200, 340, 5, 76, 60, pal, e, 0))
+    o.append(ring(0, -10, 124, 112, 164, 376, 9, 94, 60, pal, e, 0))
+    o.append(ring(0, -8, 92, 76, 172, 368, 7, 96, 62, pal, e, 1))
+    o.append(ring(0, -8, 52, 36, 200, 340, 4, 92, 64, pal, e, 0))
     for s in (-1, 1):  # ушки маленькие
         o.append(
             ell(s * 156, 26, 22, 27, CREAM_D, f'stroke="{e}" stroke-width="3.5"')
@@ -181,10 +187,8 @@ def foot(x, s):
 def body():
     p, e = ADULT, EDGE["a"]
     o = [ell(450, 710, 165, 185, p[0])]
-    o.append(ring(450, 700, 142, 158, -40, 82, 7, 76, 76, p, e, 0, [(3, ACCENTS[1])], 0.5))
-    o.append(ring(450, 700, 142, 158, 220, 98, 7, 76, 76, p, e, 1, [(4, ACCENTS[2])], 0.5))
-    o.append(ring(450, 700, 116, 142, -40, 84, 6, 74, 66, p, e, 2, (), 0.5))
-    o.append(ring(450, 700, 116, 142, 220, 96, 6, 74, 66, p, e, 0, (), 0.5))
+    for a0, a1 in ((-40, 84), (220, 96)):
+        o.append(ring(450, 700, 128, 148, a0, a1, 6, 96, 84, p, e, 0, (), 0.5))
     o.append(ell(450, 712, 124, 166, CREAM, f'stroke="{e}" stroke-width="3.5"'))
     o.append(path("M392 800Q450 822 508 800M404 838Q450 854 496 838", "none", CREAM_D, 7))
     return "".join(o)
@@ -202,29 +206,38 @@ def coin(x, y, s=1.0):
     )
 
 
-def tail_baby(mood):
+def colander():
+    """Дуршлаг вместо шлема: малыш всегда чудит."""
+    dots = "".join(ell(x, y, 9, 9, BRAND_D) for x, y in ((-60, -118), (0, -128), (60, -118), (-32, -156), (32, -156)))
+    return (
+        path("M-128 -120Q-176 -138 -160 -84M128 -120Q176 -138 160 -84", "none", BRAND_D, 15)
+        + path("M-138 -76C-138 -236 138 -236 138 -76Q0 -112 -138 -76Z", BRAND)
+        + dots
+        + path("M-150 -72Q0 -112 150 -72", "none", BRAND_D, 22)
+    )
+
+
+def tail_baby(mood, loot=""):
     pal = tail(
         [(500, 800), (700, 935), (1030, 900), (885, 545)],
         150,
-        66,
-        18,
+        70,
+        15,
         ADULT,
         EDGE["a"],
-        [((5, 1), ACCENTS[0]), ((10, 1), ACCENTS[1]), ((14, 0), ACCENTS[2])],
     )
     b = ring(0, 95, 92, 74, -30, 210, 9, 66, 58, BABY, EDGE["b"], 0, (), 0.3) + ell(
         0, 110, 84, 82, CREAM, f'stroke="{EDGE["b"]}" stroke-width="5"'
     )
     hands = "".join(ell(s * 62, 142, 25, 21, CREAM, f'stroke="{EDGE["b"]}" stroke-width="5"') for s in (-1, 1))
     # малыш сидит на изгибе хвоста
-    return pal + group(b + head(mood, True) + hands, 738, 690, 0.52, 5)
+    return pal + group(b + head(mood, True) + colander() + loot + hands, 742, 690, 0.52, 7)
 
 
-def figure(mood, front, baby="happy", back="", tilt=0):
+def figure(mood, front, baby="happy", loot="", tilt=0):
     return (
         ell(560, 926, 390, 24, INK, 'opacity=".10"')
-        + tail_baby(baby)
-        + back
+        + tail_baby(baby, loot)
         + body()
         + foot(376, -1)
         + foot(524, 1)
@@ -255,25 +268,21 @@ def limit_bar():
 def ball(mood="sleep"):
     p, e = ADULT, EDGE["a"]
     o = [ell(500, 906, 300, 24, INK, 'opacity=".10"'), ell(500, 520, 340, 340, p[0])]
-    o.append(
-        ring(500, 520, 300, 300, 0, 360, 21, 104, 92, p, e, 0, [(3, ACCENTS[1]), (12, ACCENTS[0]), (17, ACCENTS[2])])
-    )
-    o.append(ring(500, 520, 252, 252, 8, 368, 18, 104, 96, p, e, 1))
-    o.append(ring(500, 520, 200, 200, 0, 360, 15, 98, 98, p, e, 2, [(9, ACCENTS[0])]))
+    o.append(ring(500, 520, 286, 286, 0, 360, 14, 146, 106, p, e, 0))
+    o.append(ring(500, 520, 214, 214, 13, 373, 12, 136, 112, p, e, 1))
     # хвост обёрнут вокруг мордочки снизу; его начало прячут три чешуйки
     o.append(
         tail(
             [(765, 500), (800, 850), (400, 880), (250, 640)],
             160,
             84,
-            15,
+            12,
             p,
             e,
-            [((5, 1), ACCENTS[1]), ((10, 0), ACCENTS[2])],
         )
     )
-    o.append(ring(500, 520, 206, 206, -54, 18, 3, 106, 112, p, e, 1))
-    o.append(ell(500, 520, 205, 205, EDGE["a"]))
+    o.append(ring(500, 520, 206, 206, -50, 22, 2, 136, 116, p, e, 1))
+    o.append(ell(500, 520, 205, 205, "#8a4524"))
     o.append(group(face(mood, e), 500, 490, 1.2, -6))
     o.append(paw(415, 690, -8) + paw(612, 690, 8))
     return "".join(o)
@@ -285,8 +294,8 @@ def svg(title, content, box="0 0 1000 1000"):
 
 POSES = {
     "lin-hello": (
-        "Лин машет лапкой",
-        figure("open", arm(322, 660, 196, 560, -20) + coin(456, 742, 1.25) + arm(594, 650, 528, 752, -70), tilt=-3),
+        "Лин машет лапкой, а малыш утащил монетку",
+        figure("sly", arm(322, 660, 196, 560, -20) + arm(594, 650, 520, 752, -70), loot=coin(0, 196, 1.3), tilt=3),
     ),
     "lin-receipt": (
         "Лин разбирает чек",
@@ -299,7 +308,7 @@ POSES = {
     "lin-coin": ("Лин свернулся монеткой: всё сошлось", ball()),
     "lin-avatar": (
         "Лин",
-        '<rect width="1000" height="1000" rx="220" fill="#c7d2fe"/>' + group(head("wink"), 500, 500, 2.05),
+        '<rect width="1000" height="1000" rx="220" fill="#c9d0fb"/>' + group(head("wink"), 500, 500, 2.05),
     ),
 }
 
