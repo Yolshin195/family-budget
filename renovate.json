@@ -2,16 +2,30 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", ":semanticCommitsDisabled", "customManagers:dockerfileVersions",
     "helpers:pinGitHubActionDigests"],
-  "description": "Обновления зависимостей: Cargo, npm (сборка статики), образы контейнеров (включая Rauthy), GitHub Actions (закреплены по SHA). Новая версия — не раньше чем через 5 дней после публикации, как global-min-publish-age в .cargo/config.toml; исправления уязвимостей — без задержки.",
+  "description": "Обновления зависимостей: Cargo, npm (сборка статики), образы контейнеров (включая Rauthy), Caddy на сервере (apt, версия закреплена), GitHub Actions (закреплены по SHA). Новая версия — не раньше чем через 5 дней после публикации, как global-min-publish-age в .cargo/config.toml; исправления уязвимостей — без задержки.",
   "labels": ["dependencies"],
   "minimumReleaseAge": "5 days",
   "internalChecksFilter": "strict",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Caddy на сервере ставится из apt с закреплённой версией: строка CADDY_VERSION после комментария renovate.",
+      "managerFilePatterns": ["/^scripts/deploy-vds\\.sh$/", "/^docs/deploy-vds\\.md$/"],
+      "matchStrings": ["# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+CADDY_VERSION=(?<currentValue>\\S+)"],
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    }
+  ],
   "packageRules": [
     {
       "matchManagers": ["docker-compose", "dockerfile"],
       "matchPackageNames": ["ghcr.io/sebadob/rauthy"],
       "groupName": "Rauthy",
       "description": "Перед обновлением Rauthy — прочитать release notes (breaking changes конфига) и проверить вход на стенде."
+    },
+    {
+      "matchPackageNames": ["caddyserver/caddy"],
+      "groupName": "Caddy",
+      "description": "Перед обновлением Caddy — прочитать release notes; после слияния — scripts/deploy-vds.sh install на сервере (docs/deploy-vds.md, шаг 5)."
     },
     {
       "matchManagers": ["cargo"],
