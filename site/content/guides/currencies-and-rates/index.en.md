@@ -32,4 +32,4 @@ Each transaction is converted at the rate on its date: the latest rate on or bef
 
 ## 4. The exchange result
 
-When you change currency with a transfer between accounts, the bank rarely gives you the rate from your directory. The Overview shows the difference in the period net card as the "Exchange result": "−" means lost on the exchange. It isn't counted in expenses or limits. Record the exchange fee separately, in the transfer's "Fee" field: that one is an expense. How to record an exchange is in the guide [Transactions: expenses, income and transfers](@/guides/transactions/index.en.md).
+When you change currency with a transfer between accounts, the bank rarely gives you the rate from your directory. The Overview's "Details" tab shows the difference in the period net card as the "Exchange result": "−" means lost on the exchange. It isn't counted in expenses or limits. Record the exchange fee separately, in the transfer's "Fee" field: that one is an expense. How to record an exchange is in the guide [Transactions: expenses, income and transfers](@/guides/transactions/index.en.md).

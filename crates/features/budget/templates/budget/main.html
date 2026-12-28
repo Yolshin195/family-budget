@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block title %}{{ page.t("title") }}{% endblock %}
+{% block heading %}{{ page.t("title") }}{% endblock %}
+{% block actions %}{% if page.can_write() %}
+  <a href="/transactions/new?kind=INCOME&amp;back={{ page.back() }}" class="btn-secondary hide-sm" data-quick="INCOME" title="I"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("plus") }}"></use></svg>{{ page.t("income") }}</a>
+{% endif %}{% endblock %}
+{% block content %}
+{% include "budget/tabs.html" %}
+<div class="toolbar">
+  <nav class="pager" aria-label="{{ page.t("period_nav") }}">
+    <a class="btn-icon" href="{{ prev }}" aria-label="{{ page.t("prev") }}" rel="prev"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("chevron-left") }}"></use></svg></a>
+    <span class="pager-title" aria-live="polite">{{ title }}</span>
+    {% if !next.is_empty() %}<a class="btn-icon" href="{{ next }}" aria-label="{{ page.t("next") }}" rel="next"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("chevron-right") }}"></use></svg></a>
+    {% else %}<span class="btn-icon ov-off" aria-hidden="true"><svg class="icon"><use href="{{ page.icon("chevron-right") }}"></use></svg></span>{% endif %}
+  </nav>
+  {% if past %}<a class="btn-ghost btn-sm" href="/budget">{{ page.t("today") }}</a>{% endif %}
+</div>
+
+{% if !missing_rates.is_empty() %}
+<div class="alert alert-warn mb-4" role="note"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("triangle-alert") }}"></use></svg>
+  <span>{{ page.t("missing_rates") }} <b>{{ missing_rates }}</b> · <a class="link" href="/rates">{{ page.t("nav_rates") }}</a></span></div>
+{% endif %}
+
+<div class="ov">
+{% if let Some(st) = steps %}
+  <section class="card ov-hero" aria-labelledby="h-steps">
+    <h2 class="ov-steps-title" id="h-steps">{{ page.t("steps_title") }}</h2>
+    <ol class="ov-steps" role="list">
+      <li>{% call num(page, "1", st.balance) %}{% endcall %}
+        <div><p class="font-medium">{{ page.t("step_balance") }}</p><p class="ov-note">{{ page.t("step_balance_text") }}</p></div>
+        {% if st.balance %}<span class="text-income">{{ page.t("done") }}</span>{% else if page.can_write() %}<a class="btn-primary" href="{{ balance_href }}">{{ page.t("step_balance_go") }}</a>{% endif %}</li>
+      <li>{% call num(page, "2", st.expense) %}{% endcall %}
+        <div><p class="font-medium">{{ page.t("step_expense") }}</p><p class="ov-note">{{ page.t("step_expense_text") }}</p></div>
+        {% if st.expense %}<span class="text-income">{{ page.t("done") }}</span>{% else if page.can_write() %}<a class="{% if st.balance %}btn-primary{% else %}btn-secondary{% endif %}" href="/transactions/new?back={{ page.back() }}" data-quick="EXPENSE">{{ page.t("step_expense_go") }}</a>{% endif %}</li>
+      <li>{% call num(page, "3", st.plan) %}{% endcall %}
+        <div><p class="font-medium">{{ page.t("step_plan") }}</p><p class="ov-note">{{ page.t("step_plan_text") }}</p></div>
+        {% if st.plan %}<span class="text-income">{{ page.t("done") }}</span>{% else if page.can_write() %}<a class="btn-secondary" href="/planning/plans/new">{{ page.t("step_plan_go") }}</a>{% endif %}</li>
+    </ol>
+  </section>
+{% endif %}
+
+{% if let Some(f) = free %}
+  <section class="card ov-hero" aria-labelledby="h-free">
+    <h2 class="ov-label" id="h-free">{{ f.until }}</h2>
+    <p class="ov-big{% if f.short %} text-danger{% endif %}">{{ f.value }}<span class="ov-cur">{{ page.cur(base) }}</span></p>
+    <p class="text-muted">{% if f.short %}{{ page.t("short_text") }}{% else if f.per_day.is_empty() %}{{ page.t("nothing_left") }}{% else %}{{ page.t("per_day_a") }} {{ f.per_day }}&nbsp;{{ page.cur(base) }} {{ page.t("per_day_b") }} {{ f.days_left }}{% endif %}</p>
+    <svg class="ov-bar{% if f.short %} ov-bar-short{% endif %}" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="ov-bar-rest" width="100" height="10"></rect><rect class="ov-bar-part" width="{{ f.bar }}" height="10"></rect></svg>
+    <div class="ov-keys">
+      <p>{% if f.short %}{{ page.t("have") }}{% else %}{{ page.t("to_pay") }}{% endif %}<br><b>{% if f.short %}{{ f.on_accounts }}{% else %}{{ f.to_pay }}{% endif %}&nbsp;{{ page.cur(base) }}</b></p>
+      <p>{% if f.short %}{{ page.t("shortage") }}{% else %}{{ page.t("free") }}{% endif %}<br><b>{{ f.exact }}&nbsp;{{ page.cur(base) }}</b></p>
+    </div>
+    {% if !f.income.is_empty() %}<p class="ov-note mt-3">{{ page.t("income_more") }} {{ f.income }}&nbsp;{{ page.cur(base) }}: {{ f.income_note }}. {{ page.t("income_out") }}</p>{% endif %}
+    <details class="ov-calc">
+      <summary><svg class="icon icon-sm" aria-hidden="true"><use href="{{ page.icon("chevron-down") }}"></use></svg>{{ page.t("how") }}</summary>
+      <ul role="list">
+        <li><span>{{ page.t("on_accounts") }}</span><span>{{ f.on_accounts }}&nbsp;{{ page.cur(base) }}</span></li>
+        {% for a in f.accounts %}{% call calc_line(page, a) %}{% endcall %}{% endfor %}
+        <li><span>{{ page.t("to_pay") }}</span><span>{% if f.minus %}−{% endif %}{{ f.to_pay }}&nbsp;{{ page.cur(base) }}</span></li>
+        {% for w in f.waiting %}{% call calc_line(page, w) %}{% endcall %}{% endfor %}
+        {% if !f.ahead.is_empty() %}<li class="ov-in"><span>{{ page.t("ahead") }}</span><span>{{ f.ahead }}&nbsp;{{ page.cur(base) }}</span></li>{% endif %}
+        <li class="ov-sum"><span>{% if f.short %}{{ page.t("shortage") }}{% else %}{{ page.t("free") }}{% endif %}</span><span>{{ f.exact }}&nbsp;{{ page.cur(base) }}</span></li>
+      </ul>
+      {% if !f.savings.is_empty() %}<p class="ov-note">{{ page.t("savings_out") }} {{ f.savings }}&nbsp;{{ page.cur(base) }}</p>{% endif %}
+    </details>
+  </section>
+{% endif %}
+
+{% if past %}
+  <section class="card ov-hero" aria-labelledby="h-net">
+    <h2 class="ov-label" id="h-net">{{ page.t("past_net") }}</h2>
+    <p class="ov-big{% if net_negative %} text-danger{% endif %}">{{ net }}<span class="ov-cur">{{ page.cur(base) }}</span></p>
+  </section>
+{% endif %}
+
+{% if ready %}
+  <div class="ov-two">
+    <section class="card ov-stat" aria-labelledby="h-spent">
+      <h2 class="ov-note" id="h-spent">{{ page.t("spent") }}</h2>
+      <p class="ov-val">{{ spent }}<span class="ov-cur">{{ page.cur(base) }}</span></p>
+      {% if !past %}<p class="ov-note{% if pace_more %} text-warn{% endif %}">{% if pace.is_empty() %}{{ page.t("pace_none") }}{% else %}{{ pace }}{% endif %}</p>{% endif %}
+    </section>
+    <section class="card ov-stat" aria-labelledby="h-received">
+      <h2 class="ov-note" id="h-received">{{ page.t("received") }}</h2>
+      <p class="ov-val text-income">{{ received }}<span class="ov-cur">{{ page.cur(base) }}</span></p>
+      {% if let Some(f) = free %}{% if !f.income.is_empty() %}<p class="ov-note">{{ page.t("income_more") }} {{ f.income }}&nbsp;{{ page.cur(base) }}</p>{% endif %}{% endif %}
+    </section>
+  </div>
+{% endif %}
+
+{% if !alerts.is_empty() %}
+  <section class="card ov-alerts" aria-labelledby="h-alerts">
+    <h2 class="section-title text-warn" id="h-alerts">{{ page.t("attention") }}</h2>
+    <ul role="list">
+      {% for a in alerts %}
+      <li><p><b>{{ a.title }}</b>: <span{% if a.danger %} class="text-danger"{% endif %}>{{ a.text }}</span></p>
+        <a class="btn-secondary btn-sm" href="{{ a.href }}" aria-label="{{ a.action }}: {{ a.title }}">{{ a.action }}</a></li>
+      {% endfor %}
+    </ul>
+    {% if alerts_more > 0 %}<p class="ov-note"><a class="link" href="{{ alerts_href }}">{{ page.t("more_rows") }} {{ alerts_more }}</a></p>{% endif %}
+  </section>
+{% endif %}
+
+{% if ready || has_plans %}
+  <div class="ov-cols{% if past %} ov-one{% endif %}">
+    <section class="card ov-pad" aria-labelledby="h-top">
+      <div class="ov-head"><h2 class="section-title" id="h-top">{{ page.t("top_title") }}</h2><a class="link text-sm" href="{{ details_href }}">{{ page.t("all_categories") }}</a></div>
+      {% if top.is_empty() %}<p class="ov-note">{{ page.t("top_empty") }}</p>{% else %}
+      <ul class="ov-rows" role="list">
+        {% for r in top %}
+        <li><p class="ov-row"><span>{{ r.title }}</span><b class="amount">{{ r.fact }}<span class="cur">{{ page.cur(base) }}</span></b></p>
+          {% if let Some((width, level)) = r.bar %}<svg class="meter-bar ov-meter meter-{{ level }}" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="meter-track" width="100" height="8" rx="4"></rect><rect class="meter-fill" width="{{ width }}" height="8" rx="4"></rect></svg>{% endif %}
+          <p class="ov-note{% if r.over %} text-danger{% endif %}">{{ r.note }}</p></li>
+        {% endfor %}
+        {% if !top_rest.is_empty() %}<li class="ov-note">{{ page.t("top_rest") }} {{ top_rest }}&nbsp;{{ page.cur(base) }}</li>{% endif %}
+      </ul>
+      {% endif %}
+    </section>
+    {% if !past %}
+    <section class="card ov-pad" aria-labelledby="h-next">
+      <div class="ov-head"><h2 class="section-title" id="h-next">{{ page.t("next_payments") }}</h2><a class="link text-sm" href="/planning">{{ page.t("calendar") }}</a></div>
+      {% if !upcoming.is_empty() %}
+      <ul class="upcoming">
+        {% for u in upcoming %}
+        <li><a href="{{ u.href }}" class="upcoming-item">
+          <span class="tabular-nums text-xs w-11 shrink-0 text-subtle">{{ u.date }}</span>
+          <span class="grow truncate">{{ u.title }}</span>
+          <span class="amount{% if u.is_transfer %} text-muted{% endif %}">{% if u.is_transfer %}<svg class="icon icon-sm inline" aria-hidden="true"><use href="{{ page.icon("arrow-right-left") }}"></use></svg> {% endif %}{{ u.amount }}<span class="cur">{{ u.cur }}</span></span></a></li>
+        {% endfor %}
+      </ul>
+      {% if upcoming_more > 0 %}<p class="ov-note mt-3"><a class="link" href="/planning">{{ page.t("more_rows") }} {{ upcoming_more }}</a></p>{% endif %}
+      {% else if has_plans %}<p class="ov-note">{{ page.t("no_payments") }}</p>
+      {% else %}<p class="ov-note">{{ page.t("no_plans") }}</p>{% if page.can_write() %}<a class="btn-secondary btn-sm mt-3" href="/planning/plans/new">{{ page.t("step_plan_go") }}</a>{% endif %}{% endif %}
+    </section>
+    {% endif %}
+  </div>
+{% endif %}
+</div>
+{% endblock %}
+
+{# Номер шага новичка или галочка, если шаг сделан. #}
+{% macro num(page, n, done) %}<span class="ov-num{% if done %} ov-num-done{% endif %}" aria-hidden="true">{% if done %}<svg class="icon icon-sm"><use href="{{ page.icon("check") }}"></use></svg>{% else %}{{ n }}{% endif %}</span>{% endmacro %}
+
+{# Строка расчёта: счёт или платёж. #}
+{% macro calc_line(page, l) %}<li class="ov-in"><span>{% if !l.date.is_empty() %}<span class="tabular-nums{% if l.overdue %} text-danger{% endif %}">{{ l.date }}</span> {% endif %}{{ l.title }}{% if l.no_rate %} <span class="badge badge-warn" title="{{ page.t("no_rate_hint") }}">{{ page.t("no_rate") }}</span>{% endif %}</span><span>{{ l.amount }}&nbsp;{{ l.cur }}</span></li>{% endmacro %}

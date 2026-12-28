@@ -1,4 +1,4 @@
-//! Входящий адаптер: страница «Бюджет».
+//! Входящий адаптер: страница «Обзор» — «Главное» (`main_page`) и «Подробно» (`details_page`).
 
 use std::sync::Arc;
 
@@ -14,7 +14,9 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::domain::{Dir, Level, Period, Row, SortKey, View, next_sort, sort_tree};
-use crate::service::{BudgetService, Report};
+use crate::overview::{Free, Start, whole, whole_down};
+use crate::ports::PlannedRec;
+use crate::service::{BudgetService, Overview, Report};
 
 type Svc = State<Arc<BudgetService>>;
 
@@ -34,6 +36,15 @@ struct Params {
     sort: String,
     /// asc / desc; пусто — направление колонки по умолчанию.
     dir: String,
+    /// Месяц «Главного»: `2026-12`; пусто или будущий — текущий.
+    month: String,
+}
+
+impl Params {
+    /// «Подробно» открывают параметры отчёта: прежние ссылки и закладки (`?view=…`) ведут на прежний экран.
+    fn details(&self) -> bool {
+        [&self.view, &self.date, &self.member, &self.mode, &self.sort].iter().any(|p| !p.is_empty())
+    }
 }
 
 /// Заголовок сортируемой колонки «Расходов».
@@ -90,6 +101,9 @@ struct UpcomingView {
 #[template(path = "budget/page.html")]
 struct BudgetPage {
     page: PageCtx,
+    is_main: bool,
+    main_href: String,
+    details_href: String,
     view: &'static str,
     title: String,
     prev: String,
@@ -171,6 +185,355 @@ fn period_title(p: &Period, page: &PageCtx) -> String {
 }
 
 async fn page(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(q): Query<Params>) -> PageResult {
+    if q.details() { details_page(svc, page, q).await } else { main_page(svc, page, q).await }
+}
+
+// ---------------------------------------------------------------- «Главное»
+
+/// «31 января», «31 January», «31 มกราคม».
+fn day_month(lang: Lang, d: NaiveDate) -> String {
+    const RU: [&str; 12] = [
+        "января",
+        "февраля",
+        "марта",
+        "апреля",
+        "мая",
+        "июня",
+        "июля",
+        "августа",
+        "сентября",
+        "октября",
+        "ноября",
+        "декабря",
+    ];
+    let month = if lang == Lang::Ru { RU[d.month0() as usize] } else { month_name(lang, d.month()) };
+    format!("{} {month}", d.day())
+}
+
+/// Сумма без копеек: на «Главном» важен порядок, точные цифры — в расчёте и в «Подробно».
+fn short(lang: Lang, v: Decimal) -> String {
+    let s = money_in(lang, whole(v));
+    s[..s.len() - 3].to_string()
+}
+
+struct Line {
+    title: String,
+    amount: String,
+    cur: String,
+    /// Срок «15.01» (у счёта — пусто).
+    date: String,
+    overdue: bool,
+    /// Суммы в базовой валюте нет: в расчёт строка не вошла.
+    no_rate: bool,
+}
+
+/// Главное число и его расчёт.
+struct FreeView {
+    /// Денег до конца месяца не хватает.
+    short: bool,
+    until: String,
+    value: String,
+    per_day: String,
+    days_left: i64,
+    /// Доли полосы, %: ждут оплаты (или есть на счетах) и остаток.
+    bar: u32,
+    on_accounts: String,
+    to_pay: String,
+    /// Есть что вычитать: перед нулём минус не ставим.
+    minus: bool,
+    exact: String,
+    ahead: String,
+    savings: String,
+    accounts: Vec<Line>,
+    waiting: Vec<Line>,
+    /// Ожидаемые поступления: сумма и строка «Зарплата, 31 января» (или «2 · 25 января»).
+    income: String,
+    income_note: String,
+}
+
+struct AlertView {
+    title: String,
+    text: String,
+    href: String,
+    action: String,
+    danger: bool,
+}
+
+struct TopView {
+    title: String,
+    fact: String,
+    note: String,
+    over: bool,
+    bar: Option<(u32, &'static str)>,
+}
+
+#[derive(Template)]
+#[template(path = "budget/main.html")]
+struct MainPage {
+    page: PageCtx,
+    /// Открыто «Главное» (вкладки общие с «Подробно»).
+    is_main: bool,
+    main_href: String,
+    details_href: String,
+    title: String,
+    prev: String,
+    /// Пусто — показан текущий месяц.
+    next: String,
+    base: String,
+    missing_rates: String,
+    /// Шаги новичка: `None` — уже не нужны.
+    steps: Option<Start>,
+    /// Есть что показать в суммах и категориях (траты уже были).
+    ready: bool,
+    balance_href: String,
+    free: Option<FreeView>,
+    /// Прошедший месяц: сколько осталось от доходов.
+    past: bool,
+    net: String,
+    net_negative: bool,
+    spent: String,
+    received: String,
+    pace: String,
+    pace_more: bool,
+    alerts: Vec<AlertView>,
+    alerts_more: usize,
+    /// Куда ведёт «Ещё»: к просроченным в календаре или к лимитам в «Подробно».
+    alerts_href: String,
+    top: Vec<TopView>,
+    top_rest: String,
+    upcoming: Vec<UpcomingView>,
+    upcoming_more: usize,
+    has_plans: bool,
+}
+
+/// Сколько строк помещается в блок «Главного», остальные — по ссылке.
+const TOP_ROWS: usize = 5;
+const ALERT_ROWS: usize = 3;
+
+fn line(page: &PageCtx, base: &str, p: &PlannedRec, today: NaiveDate) -> Line {
+    Line {
+        title: p.title.clone(),
+        amount: money_in(page.lang, p.amount),
+        cur: page.cur(p.currency.as_deref().unwrap_or(base)).to_string(),
+        date: format!("{:02}.{:02}", p.date.day(), p.date.month()),
+        overdue: p.date < today,
+        no_rate: p.currency.is_some(),
+    }
+}
+
+fn occurrence_href(p: &PlannedRec, back: &str) -> String {
+    format!("/planning/occurrence/{}/{}?back={}", p.plan_id, p.date, url_encode(back))
+}
+
+fn free_view(page: &PageCtx, base: &str, f: &Free, today: NaiveDate, month_end: NaiveDate) -> FreeView {
+    let lang = page.lang;
+    let exact = |v: Decimal| money_in(lang, v);
+    let shortage = f.free < Decimal::ZERO;
+    let shown = whole_down(f.free).abs();
+    // Полоса: чего больше — денег или платежей, — то и вся длина.
+    let (part, all) = if shortage { (f.on_accounts, f.to_pay) } else { (f.to_pay, f.on_accounts) };
+    let bar = if all > Decimal::ZERO {
+        (part.max(Decimal::ZERO) * Decimal::ONE_HUNDRED / all).round().to_string().parse().unwrap_or(0)
+    } else {
+        0
+    };
+    let income_note = match f.income.as_slice() {
+        [] => String::new(),
+        [one] if one.date < today => {
+            format!("{}, {}", one.title, page.t("income_was").replace("{date}", &day_month(lang, one.date)))
+        }
+        [one] => format!("{}, {}", one.title, day_month(lang, one.date)),
+        [first, ..] => page
+            .t(if first.date < today { "income_many_late" } else { "income_many" })
+            .replace("{n}", &f.income.len().to_string())
+            .replace("{date}", &day_month(lang, first.date)),
+    };
+    FreeView {
+        short: shortage,
+        until: page
+            .t(if shortage { "short_until" } else { "free_until" })
+            .replace("{date}", &day_month(lang, month_end)),
+        value: short(lang, shown),
+        per_day: if f.per_day().is_zero() { String::new() } else { short(lang, f.per_day()) },
+        days_left: f.days_left,
+        bar,
+        on_accounts: exact(f.on_accounts),
+        to_pay: exact(f.to_pay),
+        minus: f.to_pay > Decimal::ZERO,
+        exact: exact(f.free.abs()),
+        ahead: if f.ahead.is_zero() { String::new() } else { exact(f.ahead) },
+        savings: if f.savings.is_zero() { String::new() } else { exact(f.savings) },
+        accounts: f
+            .accounts
+            .iter()
+            .filter(|a| !a.balance.is_zero())
+            .map(|a| Line {
+                title: a.title.clone(),
+                amount: exact(a.base.unwrap_or(a.balance)),
+                cur: page.cur(if a.base.is_some() { base } else { &a.currency }).to_string(),
+                date: String::new(),
+                overdue: false,
+                no_rate: a.base.is_none(),
+            })
+            .collect(),
+        waiting: f.waiting.iter().map(|p| line(page, base, p, today)).collect(),
+        income: if f.income_total.is_zero() { String::new() } else { short(lang, f.income_total) },
+        income_note,
+    }
+}
+
+/// Просроченные платежи, затем категории, где лимит почти или уже исчерпан.
+fn alerts(page: &PageCtx, o: &Overview, back: &str, details: &str) -> Vec<AlertView> {
+    let lang = page.lang;
+    let base = page.cur(&o.report.base_currency).to_string();
+    let late = o.overdue.iter().map(|p| {
+        let cur = p.currency.as_deref().map_or(base.clone(), |c| page.cur(c).to_string());
+        let key = if p.kind == "INCOME" { "income_late" } else { "overdue_since" };
+        AlertView {
+            title: p.title.clone(),
+            text: page
+                .t(key)
+                .replace("{date}", &day_month(lang, p.date))
+                .replace("{sum}", &format!("{}\u{a0}{cur}", money_in(lang, p.amount))),
+            href: occurrence_href(p, back),
+            action: page.t(if page.can_write() { "mark" } else { "look" }),
+            danger: p.kind != "INCOME",
+        }
+    });
+    let limits = o.report.expenses.iter().filter(|r| r.limit.is_some()).filter_map(|r| {
+        let left = r.remaining.unwrap_or_default();
+        let text = match r.level {
+            Level::Over => page.t("limit_over"),
+            Level::Warn => page.t("limit_warn"),
+            _ => return None,
+        };
+        let text = text
+            .replace("{percent}", &r.percent.unwrap_or_default().to_string())
+            .replace("{sum}", &format!("{}\u{a0}{base}", short(lang, left.abs())));
+        Some(AlertView {
+            title: r.title.clone(),
+            text: if r.planned.is_zero() { text } else { format!("{text}{}", page.t("top_planned")) },
+            href: details.to_string(),
+            action: page.t("look"),
+            danger: r.level == Level::Over,
+        })
+    });
+    late.chain(limits).collect()
+}
+
+fn top_view(page: &PageCtx, base: &str, r: &Row) -> TopView {
+    let lang = page.lang;
+    let sum = |v: Decimal| format!("{}\u{a0}{}", short(lang, v), page.cur(base));
+    let over = r.remaining.is_some_and(|x| x < Decimal::ZERO);
+    let note = match (r.limit, r.remaining) {
+        (Some(limit), Some(left)) => {
+            let text = page.t(if over { "top_over" } else { "top_left" });
+            let text = text.replace("{left}", &sum(left.abs())).replace("{limit}", &sum(limit));
+            if r.planned.is_zero() || (over && r.fact > limit) {
+                text
+            } else {
+                format!("{text}{}", page.t("top_planned"))
+            }
+        }
+        _ => page.t("top_no_limit"),
+    };
+    TopView {
+        title: r.title.clone(),
+        fact: short(lang, r.fact),
+        note,
+        over,
+        bar: r.limit.map(|_| (r.percent.unwrap_or(if over { 100 } else { 0 }).min(100), r.level.code())),
+    }
+}
+
+async fn main_page(svc: Arc<BudgetService>, page: PageCtx, q: Params) -> PageResult {
+    let today = chrono::Local::now().date_naive();
+    let date = format!("{}-01", q.month).parse::<NaiveDate>().unwrap_or(today);
+    let s = page.session.clone();
+    let o = svc.overview(s.project_id, &s.base_currency, date, page.lang, today).await?;
+    let page = page.for_feature(crate::NAME, crate::i18n::dict);
+    let (lang, base) = (page.lang, o.report.base_currency.clone());
+    let period = o.report.period;
+    let past = period.to < today;
+    let month_href = |p: &Period| {
+        if p.to < today { format!("/budget?month={}", p.from.format("%Y-%m")) } else { "/budget".to_string() }
+    };
+    let main_href = month_href(&period);
+    let details_href = format!("/budget?view=month&date={}", period.from);
+
+    let mut alerts = alerts(&page, &o, &main_href, &details_href);
+    let alerts_more = alerts.len().saturating_sub(ALERT_ROWS);
+    alerts.truncate(ALERT_ROWS);
+
+    let mut roots: Vec<&Row> = o.report.expenses.iter().filter(|r| r.depth == 0 && r.fact > Decimal::ZERO).collect();
+    roots.sort_by_key(|r| std::cmp::Reverse(r.fact));
+    let rest: Decimal = roots.iter().skip(TOP_ROWS).map(|r| r.fact).sum();
+
+    let (pace, pace_more) = match o.pace {
+        Some((spent, before, day)) => {
+            let key = if spent > before { "pace_more" } else { "pace_less" };
+            let sum = format!("{}\u{a0}{}", short(lang, (spent - before).abs()), page.cur(&base));
+            (page.t(key).replace("{sum}", &sum).replace("{date}", &day_month(lang, day)), spent > before)
+        }
+        None => (String::new(), false),
+    };
+    let net = o.report.net_fact();
+    render(&MainPage {
+        is_main: true,
+        title: period_title(&period, &page),
+        prev: month_href(&period.prev()),
+        next: if past { month_href(&period.next()) } else { String::new() },
+        missing_rates: o.missing_rates.join(", "),
+        steps: o.start.fresh().then_some(o.start),
+        ready: o.start.expense,
+        balance_href: match o.report.accounts.as_slice() {
+            [one] => format!("/accounts/{}/edit", kernel::web::url_segment(&one.code)),
+            _ => "/accounts".to_string(),
+        },
+        free: o.free.as_ref().filter(|_| o.start.balance).map(|f| free_view(&page, &base, f, today, period.to)),
+        past,
+        net: short(lang, whole_down(net)),
+        net_negative: net < Decimal::ZERO,
+        spent: short(lang, o.report.expense_fact),
+        received: short(lang, o.report.income_fact),
+        pace,
+        pace_more,
+        alerts,
+        alerts_more,
+        alerts_href: if o.overdue.len() > ALERT_ROWS {
+            format!("/planning?month={}", period.from.format("%Y-%m"))
+        } else {
+            details_href.clone()
+        },
+        top: roots.iter().take(TOP_ROWS).map(|r| top_view(&page, &base, r)).collect(),
+        top_rest: if rest.is_zero() { String::new() } else { short(lang, rest) },
+        upcoming: o
+            .upcoming
+            .iter()
+            .take(TOP_ROWS)
+            .map(|u| UpcomingView {
+                href: occurrence_href(u, &main_href),
+                date: format!("{:02}.{:02}", u.date.day(), u.date.month()),
+                title: u.title.clone(),
+                amount: if u.currency.is_some() { money_in(lang, u.amount) } else { short(lang, u.amount) },
+                cur: page.cur(u.currency.as_deref().unwrap_or(&base)).to_string(),
+                overdue: false,
+                is_expense: u.kind == "EXPENSE",
+                is_transfer: u.kind == "TRANSFER",
+            })
+            .collect(),
+        upcoming_more: o.upcoming.len().saturating_sub(TOP_ROWS),
+        has_plans: o.start.plan,
+        main_href,
+        details_href,
+        base,
+        page,
+    })
+}
+
+// ---------------------------------------------------------------- «Подробно»
+
+async fn details_page(svc: Arc<BudgetService>, page: PageCtx, q: Params) -> PageResult {
     let today = chrono::Local::now().date_naive();
     let view = View::parse(&q.view);
     let date = q.date.parse::<NaiveDate>().unwrap_or(today);
@@ -240,7 +603,16 @@ async fn page(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(q): Qu
     };
     let marks = page.session.clone();
     let cur = move |code: &str| marks.cur(code).to_string();
+    // Из прошедшего месяца «Главное» открывает тот же месяц, иначе — текущий.
+    let main_href = if view == View::Month && period.to < today {
+        format!("/budget?month={}", period.from.format("%Y-%m"))
+    } else {
+        "/budget".to_string()
+    };
     render(&BudgetPage {
+        is_main: false,
+        main_href,
+        details_href: format!("/budget?view={}&date={}", view.code(), period.from),
         view: view.code(),
         title: period_title(&period, &page),
         prev: period.prev().from.to_string(),

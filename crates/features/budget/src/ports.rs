@@ -61,6 +61,8 @@ pub struct AccountRec {
     pub title: String,
     pub currency: String,
     pub archived: bool,
+    /// Счёт вида «Накопления»: в «Свободно до конца месяца» не входит.
+    pub savings: bool,
 }
 
 #[async_trait]
@@ -97,6 +99,8 @@ pub trait LimitsSource: Send + Sync {
 #[async_trait]
 pub trait AccountsSource: Send + Sync {
     async fn all(&self, project_id: Uuid, lang: Lang) -> AppResult<Vec<AccountRec>>;
+    /// Задан ли у счёта начальный остаток.
+    async fn has_opening(&self, project_id: Uuid, code: &str) -> AppResult<bool>;
 }
 
 #[async_trait]

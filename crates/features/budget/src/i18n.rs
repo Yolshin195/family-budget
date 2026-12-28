@@ -77,6 +77,116 @@ pub fn dict(key: &str) -> Option<Tr> {
             "Currency exchanges in the period at reference rates: “−” means lost on exchange. Not counted as an expense.",
             "การแลกเงินในช่วงนี้ตามอัตราอ้างอิง: “−” คือขาดทุนจากการแลก ไม่นับเป็นรายจ่าย",
         ),
+        // «Главное»
+        "tabs" => ("Вид «Обзора»", "Overview view", "มุมมองภาพรวม"),
+        "tab_main" => ("Главное", "Summary", "สรุป"),
+        "tab_details" => ("Подробно", "Details", "รายละเอียด"),
+        "free_until" => ("Свободно до {date}", "Left to spend until {date}", "ใช้ได้ถึง {date}"),
+        "short_until" => ("Не хватает до {date}", "Short until {date}", "ขาดเงินถึง {date}"),
+        "per_day_a" => ("Около", "About", "ประมาณ"),
+        "per_day_b" => ("в день, дней осталось:", "a day, days left:", "ต่อวัน เหลืออีก (วัน):"),
+        "short_text" => (
+            "Платежей до конца месяца больше, чем денег на счетах.",
+            "Payments until the end of the month exceed the money in your accounts.",
+            "รายการที่ต้องจ่ายถึงสิ้นเดือนมากกว่าเงินในบัญชี",
+        ),
+        "nothing_left" => (
+            "Всё, что есть на счетах, уйдёт на платежи этого месяца.",
+            "Everything in your accounts goes to this month's payments.",
+            "เงินในบัญชีทั้งหมดจะใช้จ่ายตามแผนของเดือนนี้",
+        ),
+        "to_pay" => ("Ждут оплаты", "Waiting to be paid", "รอชำระ"),
+        "free" => ("Свободно", "Left to spend", "ใช้ได้"),
+        "shortage" => ("Не хватает", "Short", "ขาด"),
+        "have" => ("Есть на счетах", "In accounts", "มีในบัญชี"),
+        "how" => ("Как посчитано", "How it is calculated", "คำนวณอย่างไร"),
+        "on_accounts" => ("На счетах сегодня", "In accounts today", "ในบัญชีวันนี้"),
+        "ahead" => ("Записано будущей датой", "Recorded with a future date", "บันทึกล่วงหน้า"),
+        "savings_out" => ("Накопления сюда не входят:", "Savings are not included:", "ไม่รวมเงินออม:"),
+        "income_more" => ("Ещё придёт", "Still to come", "จะได้รับอีก"),
+        "income_out" => ("В «Свободно» не входит.", "Not counted in “Left to spend”.", "ไม่รวมในยอดที่ใช้ได้"),
+        "income_many" => (
+            "поступлений: {n}, ближайшее {date}",
+            "payments expected: {n}, the nearest on {date}",
+            "{n} รายการ ใกล้สุด {date}",
+        ),
+        "income_many_late" => (
+            "поступлений: {n}, первое ждали {date}",
+            "payments expected: {n}, the first was due on {date}",
+            "{n} รายการ รายการแรกครบกำหนด {date}",
+        ),
+        "income_was" => ("ждали {date}", "was expected on {date}", "คาดว่าจะได้รับ {date}"),
+        "spent" => ("Потрачено за месяц", "Spent in the month", "ใช้ไปในเดือน"),
+        "received" => ("Получено за месяц", "Received in the month", "ได้รับในเดือน"),
+        "pace_less" => ("На {sum} меньше, чем к {date}", "{sum} less than by {date}", "น้อยกว่า ณ {date} อยู่ {sum}"),
+        "pace_more" => ("На {sum} больше, чем к {date}", "{sum} more than by {date}", "มากกว่า ณ {date} อยู่ {sum}"),
+        "pace_none" => (
+            "Сравнение с прошлым месяцем появится позже",
+            "A comparison with last month will appear later",
+            "การเทียบกับเดือนก่อนจะแสดงภายหลัง",
+        ),
+        "past_net" => ("Осталось от доходов за месяц", "Left from the month's income", "เหลือจากรายรับของเดือน"),
+        "attention" => ("Требует внимания", "Needs attention", "ต้องดูแล"),
+        "overdue_since" => ("срок был {date}, {sum}", "was due on {date}, {sum}", "ครบกำหนด {date}, {sum}"),
+        "income_late" => ("ожидалось {date}, {sum}", "was expected on {date}, {sum}", "คาดว่าจะได้รับ {date}, {sum}"),
+        "mark" => ("Отметить", "Open", "บันทึก"),
+        "look" => ("Посмотреть", "View", "ดู"),
+        "limit_warn" => (
+            "{percent} % лимита, осталось {sum}",
+            "{percent}% of the limit, {sum} left",
+            "{percent}% ของวงเงิน เหลือ {sum}",
+        ),
+        "limit_over" => ("лимит превышен на {sum}", "{sum} over the limit", "เกินวงเงิน {sum}"),
+        "more_rows" => ("Ещё:", "More:", "อีก:"),
+        "top_title" => ("Куда ушли деньги", "Where the money went", "เงินไปไหน"),
+        "all_categories" => ("Все категории", "All categories", "ทุกหมวด"),
+        "top_empty" => ("Трат в этом месяце пока нет.", "No expenses this month yet.", "เดือนนี้ยังไม่มีรายจ่าย"),
+        "top_left" => ("Осталось {left} из {limit}", "{left} left of {limit}", "เหลือ {left} จาก {limit}"),
+        "top_planned" => (", с учётом платежей", ", planned payments included", " รวมรายการตามแผนแล้ว"),
+        "top_over" => {
+            ("Лимит {limit} превышен на {left}", "{left} over the {limit} limit", "เกินวงเงิน {limit} อยู่ {left}")
+        }
+        "top_no_limit" => ("Без лимита", "No limit", "ไม่มีวงเงิน"),
+        "top_rest" => ("Остальное:", "Other:", "อื่น ๆ:"),
+        "next_payments" => ("Ближайшие платежи", "Upcoming payments", "รายการที่ต้องจ่ายถัดไป"),
+        "calendar" => ("Календарь", "Calendar", "ปฏิทิน"),
+        "no_payments" => (
+            "До конца месяца платежей больше нет.",
+            "No more payments until the end of the month.",
+            "ไม่มีรายการที่ต้องจ่ายถึงสิ้นเดือนแล้ว",
+        ),
+        "no_plans" => (
+            "Добавьте аренду, связь или другой регулярный платёж — и «Свободно» вычтет его заранее.",
+            "Add rent, phone or another regular payment, and the app will set the money aside in advance.",
+            "เพิ่มค่าเช่า ค่าโทรศัพท์ หรือรายจ่ายประจำอื่น แล้วยอดที่ใช้ได้จะหักไว้ล่วงหน้า",
+        ),
+        "steps_title" => (
+            "Три шага — и здесь будет видно, сколько можно тратить",
+            "Three steps, and you will see how much you can spend",
+            "สามขั้นตอน แล้วจะเห็นว่าใช้ได้เท่าไร",
+        ),
+        "step_balance" => {
+            ("Сколько денег сейчас на счетах", "How much money is in your accounts now", "ตอนนี้มีเงินในบัญชีเท่าไร")
+        }
+        "step_balance_text" => (
+            "Укажите остаток — без него нельзя посчитать, сколько свободно.",
+            "Enter the balance: without it the app cannot tell what is left to spend.",
+            "ระบุยอดคงเหลือ หากไม่มีจะคำนวณยอดที่ใช้ได้ไม่ได้",
+        ),
+        "step_balance_go" => ("Указать", "Enter", "ระบุ"),
+        "step_expense" => ("Запишите первую трату", "Record your first expense", "บันทึกรายจ่ายแรก"),
+        "step_expense_text" => {
+            ("Хватит суммы и категории.", "An amount and a category are enough.", "ใส่แค่จำนวนเงินและหมวดก็พอ")
+        }
+        "step_expense_go" => ("Записать", "Record", "บันทึก"),
+        "step_plan" => ("Добавьте регулярный платёж", "Add a regular payment", "เพิ่มรายจ่ายประจำ"),
+        "step_plan_text" => (
+            "Аренда, связь или кредит: приложение вычтет его заранее.",
+            "Rent, phone or a loan: the app sets it aside in advance.",
+            "ค่าเช่า ค่าโทรศัพท์ หรือสินเชื่อ แอปจะหักไว้ล่วงหน้า",
+        ),
+        "step_plan_go" => ("Добавить", "Add", "เพิ่ม"),
+        "done" => ("Готово", "Done", "เสร็จแล้ว"),
         _ => return None,
     })
 }

@@ -5,6 +5,7 @@
 mod adapters;
 mod domain;
 mod i18n;
+mod overview;
 mod ports;
 mod service;
 #[cfg(test)]
@@ -18,11 +19,12 @@ use kernel::web::{NavGroup, NavItem, Web};
 use utoipa::OpenApi;
 
 pub use domain::{Level, LimitRule, Node, Period, Row, View};
+pub use overview::{Free, FreeAccount, Start};
 pub use ports::{
     AccountRec, AccountsSource, CategoriesSource, Deps, ExchangeRec, FactRec, FactsSource, LimitsSource, PlannedRec,
     PlansSource, RatesSource,
 };
-pub use service::{AccountBalance, BudgetService as Service, CategoryLimit, Report};
+pub use service::{AccountBalance, BudgetService as Service, CategoryLimit, Overview, Report};
 
 pub const NAME: &str = "budget";
 pub const MOUNT: &str = "/budget";

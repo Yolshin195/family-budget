@@ -1,0 +1,4 @@
+<nav class="ov-tabs" aria-label="{{ page.t("tabs") }}">
+  <a href="{{ main_href }}"{% if is_main %} aria-current="page"{% endif %}>{{ page.t("tab_main") }}</a>
+  <a href="{{ details_href }}"{% if !is_main %} aria-current="page"{% endif %}>{{ page.t("tab_details") }}</a>
+</nav>

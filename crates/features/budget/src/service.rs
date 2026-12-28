@@ -8,7 +8,8 @@ use kernel::i18n::Lang;
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
-use crate::domain::{Amount, NoRate, Period, Row, attach_no_rate, compute, rate_on};
+use crate::domain::{Amount, NoRate, Period, Row, View, attach_no_rate, compute, rate_on};
+use crate::overview::{Free, Holding, Start, free_money, same_day_last_month};
 use crate::ports::{Deps, PlannedRec};
 
 pub struct BudgetService {
@@ -206,6 +207,122 @@ impl BudgetService {
             fx_result,
             upcoming,
             missing_rates: missing.into_iter().collect(),
+        })
+    }
+}
+
+/// «Главное»: месяц в пяти коротких блоках.
+#[derive(Debug, Clone)]
+pub struct Overview {
+    /// Отчёт за месяц (все участники): потрачено, получено, категории и лимиты.
+    pub report: Report,
+    /// Сколько можно потратить до конца месяца; у прошедшего месяца — нет.
+    pub free: Option<Free>,
+    /// Нерешённые вхождения, срок которых прошёл.
+    pub overdue: Vec<PlannedRec>,
+    /// Платежи с сегодняшнего дня до конца месяца.
+    pub upcoming: Vec<PlannedRec>,
+    /// Потрачено к этому дню и к тому же дню прошлого месяца; `None` — сравнивать не с чем.
+    pub pace: Option<(Decimal, Decimal, NaiveDate)>,
+    pub start: Start,
+    /// Валюты без курса: их суммы не вошли в цифры страницы.
+    pub missing_rates: Vec<String>,
+}
+
+impl BudgetService {
+    /// «Главное» за месяц, содержащий `date`; будущий месяц заменяется текущим.
+    pub async fn overview(
+        &self,
+        project_id: Uuid,
+        base_currency: &str,
+        date: NaiveDate,
+        lang: Lang,
+        today: NaiveDate,
+    ) -> AppResult<Overview> {
+        let d = &self.deps;
+        let month = Period::containing(View::Month, date.min(today));
+        let report = self.report(project_id, base_currency, month, lang, None, today).await?;
+        if month.to < today {
+            let overdue = report.upcoming.clone();
+            let missing_rates = report.missing_rates.clone();
+            let start = Start { balance: true, expense: true, plan: true };
+            return Ok(Overview { report, free: None, overdue, upcoming: vec![], pace: None, start, missing_rates });
+        }
+
+        let rates = d.rates.all(project_id).await?;
+        let now: HashMap<String, Decimal> = d.facts.balances(project_id, today).await?.into_iter().collect();
+        let end: HashMap<String, Decimal> = d.facts.balances(project_id, month.to).await?.into_iter().collect();
+        let holdings: Vec<Holding> = d
+            .accounts
+            .all(project_id, lang)
+            .await?
+            .into_iter()
+            .map(|a| Holding {
+                balance: now.get(&a.code).copied().unwrap_or_default(),
+                balance_end: end.get(&a.code).copied().unwrap_or_default(),
+                code: a.code,
+                title: a.title,
+                currency: a.currency,
+                savings: a.savings,
+            })
+            // Архивный счёт без денег ни на что не влияет; с деньгами — это всё ещё деньги семьи.
+            .collect();
+
+        // Сумма проводок на категории вида `kind` за дни `from..=to` в базовой валюте.
+        let total = async |kind: &str, from: NaiveDate, to: NaiveDate| -> AppResult<Decimal> {
+            if from > to {
+                return Ok(Decimal::ZERO);
+            }
+            let lines = d.facts.lines(project_id, from, to).await?;
+            Ok(lines
+                .iter()
+                .filter(|l| l.kind == kind)
+                .filter_map(|l| rate_on(&rates, &l.currency, base_currency, l.date).map(|r| (l.amount * r).round_dp(2)))
+                .sum())
+        };
+        let tomorrow = today + Days::new(1);
+        let income_ahead = total("INCOME", tomorrow, month.to).await?;
+        let spent = total("EXPENSE", month.from, today).await?;
+        let that_day = same_day_last_month(today);
+        let before = total("EXPENSE", month.prev().from, that_day).await?;
+        let pace = (!before.is_zero()).then_some((spent, before, that_day));
+
+        // Просроченное — с начала прошлого месяца: неоплаченный счёт не исчезает первого числа.
+        let open = d.plans.open(project_id, month.prev().from, month.to, today, lang).await?;
+        let free = free_money(&holdings, &open, income_ahead, &rates, base_currency, today, month.to);
+
+        let with_base = |p: &PlannedRec| {
+            let currency = holdings.iter().find(|h| h.code == p.account_code).map_or(base_currency, |h| &h.currency);
+            match rate_on(&rates, currency, base_currency, p.date) {
+                Some(r) => PlannedRec { amount: (p.amount * r).round_dp(2), currency: None, ..p.clone() },
+                None => PlannedRec { currency: Some(currency.to_string()), ..p.clone() },
+            }
+        };
+        let overdue: Vec<PlannedRec> = open.iter().filter(|p| p.date < today).map(with_base).collect();
+        let upcoming: Vec<PlannedRec> =
+            open.iter().filter(|p| p.date >= today && p.kind != "INCOME").map(with_base).collect();
+
+        let mut balance = holdings.iter().any(|h| !h.savings && h.balance > Decimal::ZERO);
+        for h in holdings.iter().filter(|h| !h.savings) {
+            balance = balance || d.accounts.has_opening(project_id, &h.code).await?;
+        }
+        let year_ago = today - Days::new(365);
+        let expense = !spent.is_zero()
+            || !before.is_zero()
+            || d.facts.lines(project_id, year_ago, month.to).await?.iter().any(|l| l.kind == "EXPENSE");
+        let plan = !open.is_empty()
+            || !d.plans.open(project_id, tomorrow, today + Days::new(366), today, lang).await?.is_empty();
+
+        let mut missing: BTreeSet<String> = report.missing_rates.iter().cloned().collect();
+        missing.extend(free.missing.iter().cloned());
+        Ok(Overview {
+            report,
+            overdue,
+            upcoming,
+            pace,
+            start: Start { balance, expense, plan },
+            missing_rates: missing.into_iter().collect(),
+            free: Some(free),
         })
     }
 }
