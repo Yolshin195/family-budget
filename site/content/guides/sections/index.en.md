@@ -20,7 +20,7 @@ The main button sits above the menu. It opens the quick entry window on any page
 
 ## Overview
 
-The budget's home page: how much came in and went out over a week, month or year, how much you can still spend in each category and which payments are coming up. How to read the table and how "Actual" differs from "Forecast" is in the guide [Overview: what's spent and what's left](@/guides/overview/index.en.md).
+The budget's home page: the "Summary" tab shows how much you can still spend this month, what needs attention and which payments are coming up. The "Details" tab shows income, spending and what's left in each category for a week, month or year. How the main figure is calculated and how "Actual" differs from "Forecast" is in the guide [Overview: what's left to spend this month](@/guides/overview/index.en.md).
 
 ## Transactions
 

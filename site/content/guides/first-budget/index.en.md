@@ -34,7 +34,7 @@ In "Limits", choose a category, a period and an amount — for example, "Food" p
 
 ## 4. Keep an eye on the budget in the Overview
 
-The Overview shows the limit, actual, plan and what is still available for every category. The bar turns amber at 80% of the limit and red when you go over. The "Actual" / "Forecast" switch adds planned payments that are not paid yet.
+The "Summary" tab shows how much you can still spend until the end of the month. The "Details" tab shows the limit, actual, plan and what is still available for every category. The bar turns amber at 80% of the limit and red when you go over. The "Actual" / "Forecast" switch adds planned payments that are not paid yet.
 
 ![The Overview: income, spending and what's left by category for the month](overview.en.webp)
 

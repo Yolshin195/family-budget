@@ -32,4 +32,4 @@ Don't want to limit a category any more? Choose it and a date, then click "Remov
 
 ## 4. How the warnings work
 
-In the Overview, every category with a limit has a progress bar: amber from 80% of the limit, red when it's exceeded. It's based on the forecast — what's already spent plus the period's unpaid planned items — so the warning comes before the money runs out. In the quick expense window, under the category, you can see what's available and what will remain after this expense. The "Budget by limits" button takes you from "Limits" to the [Overview](@/guides/overview/index.en.md).
+In the Overview's "Details" tab, every category with a limit has a progress bar: amber from 80% of the limit, red when it's exceeded. It's based on the forecast — what's already spent plus the period's unpaid planned items — so the warning comes before the money runs out. In the quick expense window, under the category, you can see what's available and what will remain after this expense. The "Budget by limits" button takes you from "Limits" to the [Overview](@/guides/overview/index.en.md).

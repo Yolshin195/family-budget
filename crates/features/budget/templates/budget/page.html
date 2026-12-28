@@ -6,6 +6,7 @@
   <a href="/transactions/new?kind=INCOME&amp;back={{ page.back() }}" class="btn-secondary hide-sm" data-quick="INCOME" title="I"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("plus") }}"></use></svg>{{ page.t("income") }}</a>
 {% endif %}{% endblock %}
 {% block content %}
+{% include "budget/tabs.html" %}
 <div class="toolbar">
   <nav class="seg seg-sm" aria-label="{{ page.t("view") }}">
     {% for v in ["week", "month", "year"] %}

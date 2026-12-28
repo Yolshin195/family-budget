@@ -10,7 +10,7 @@ topics = ["planning"]
 level = "beginner"
 +++
 
-The "Calendar" shows money that is planned to come in and go out: rent, utilities, subscriptions, salary. Add these once and you'll see the whole month before the first payment, and the Overview in "Forecast" mode will include them in its totals and balances.
+The "Calendar" shows money that is planned to come in and go out: rent, utilities, subscriptions, salary. Add these once and you'll see the whole month before the first payment, and the Overview will take unpaid ones out of "Left to spend" and include them in "Forecast" mode.
 
 ## 1. Add a planned item
 
@@ -30,7 +30,7 @@ A payment in another currency is shown in the account's currency, and the hover 
 
 ## 3. Mark a payment as paid
 
-Click a payment in the calendar or in the Overview's "Still planned" list. The "Mark as paid" button opens a transaction form prefilled from the plan: you can adjust the amount, account and date — say, when the electricity bill is higher than usual. Once saved, the payment becomes "Paid", and the "Open transaction" button takes you to the recorded transaction.
+Click a payment in the calendar or in the Overview: "Needs attention" and "Upcoming payments" in "Summary", "Still planned" in "Details". The "Mark as paid" button opens a transaction form prefilled from the plan: you can adjust the amount, account and date — say, when the electricity bill is higher than usual. Once saved, the payment becomes "Paid", and the "Open transaction" button takes you to the recorded transaction.
 
 ![A planned payment: "Mark as paid", "Skip" and "Edit"](occurrence.en.webp)
 

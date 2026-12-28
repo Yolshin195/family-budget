@@ -141,8 +141,12 @@ impl ::budget::AccountsSource for AccountsAdapter {
                 code: a.code,
                 currency: a.currency_code,
                 archived: a.archived,
+                savings: a.account_kind == "SAVINGS",
             })
             .collect())
+    }
+    async fn has_opening(&self, project_id: Uuid, code: &str) -> AppResult<bool> {
+        Ok(self.0.opening(project_id, code).await?.is_some())
     }
 }
 

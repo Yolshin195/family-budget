@@ -2,7 +2,7 @@
 {% import "macros.html" as m %}
 {% block title %}{{ page.t("title") }}{% endblock %}
 {% block heading %}{{ page.t("title") }}{% endblock %}
-{% block actions %}<a class="btn-secondary" href="/budget"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("chart-pie") }}"></use></svg>{{ page.t("to_budget") }}</a>{% endblock %}
+{% block actions %}<a class="btn-secondary" href="/budget?view=month"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("chart-pie") }}"></use></svg>{{ page.t("to_budget") }}</a>{% endblock %}
 {% block content %}
 <p class="text-muted mb-4 max-w-3xl">{{ page.t("hint") }}</p>
 {% call m::form_alert(error, "category_code,limit_period,amount,valid_from") %}{% endcall %}
