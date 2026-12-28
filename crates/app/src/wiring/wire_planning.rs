@@ -1,4 +1,4 @@
-//! Связка фичи `planning`: оплаты (из транзакций), счета, категории, курсы.
+//! Связка фичи `planning`: оплаты (из транзакций), счета, категории, курсы, люди.
 
 use std::sync::Arc;
 
@@ -68,5 +68,34 @@ pub struct RatesAdapter(pub Arc<::rates::Service>);
 impl ::planning::RatesLookup for RatesAdapter {
     async fn all(&self, project_id: Uuid) -> AppResult<Vec<(String, NaiveDate, Decimal)>> {
         Ok(self.0.all(project_id).await?.into_iter().map(|r| (r.currency_code, r.rate_date, r.rate)).collect())
+    }
+}
+
+/// Люди из фичи `people` (без неё все планы — «Для всех»).
+#[derive(Default)]
+pub struct PeopleAdapter {
+    #[cfg(feature = "people")]
+    pub people: Option<Arc<::people::Service>>,
+}
+
+#[async_trait]
+impl ::planning::PeopleLookup for PeopleAdapter {
+    async fn all(&self, project_id: Uuid, lang: Lang) -> AppResult<Vec<::planning::PersonInfo>> {
+        #[cfg(feature = "people")]
+        if let Some(people) = &self.people {
+            return Ok(people
+                .all(project_id, true)
+                .await?
+                .into_iter()
+                .map(|p| ::planning::PersonInfo {
+                    title: p.title(lang),
+                    code: p.code,
+                    user_id: p.user_id,
+                    archived: p.archived,
+                })
+                .collect());
+        }
+        let _ = (project_id, lang);
+        Ok(Vec::new())
     }
 }

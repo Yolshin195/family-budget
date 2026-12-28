@@ -243,6 +243,8 @@ impl Budget for FakeBudget {
 struct FakePlans {
     skipped: Mutex<Vec<(Uuid, NaiveDate)>>,
     plans: Mutex<Vec<Plan>>,
+    /// Чей план во вхождениях.
+    person: Mutex<Option<String>>,
 }
 
 #[async_trait]
@@ -265,6 +267,7 @@ impl Plans for Arc<FakePlans> {
             account_code: "CARD".into(),
             category_code: Some("CAR".into()),
             to_account_code: None,
+            for_person_code: self.person.lock().unwrap().clone(),
             transaction_id: None,
         }])
     }
@@ -1081,6 +1084,44 @@ async fn transfer_and_scheduled_payment() {
     assert_eq!((tx.plan_id, tx.total, tx.account_code.as_str()), (Some(plan()), d("599"), "CARD"));
     e.svc.skip_planned(&c, SkipPlannedArgs { plan_id: plan().to_string(), date: "2026-11-20".into() }).await.unwrap();
     assert_eq!(e.plans.skipped.lock().unwrap().len(), 1);
+}
+
+/// Чей платёж: план принимает человека по имени или коду, оплата по плану уходит тому же человеку.
+#[tokio::test]
+async fn plans_and_payments_know_whose_they_are() {
+    let e = env();
+    e.grant(&["read", "transactions:write", "planning:write"]).await;
+    let c = e.caller(&e.oauth()).await;
+    let phone = |who: Option<&str>| AddPlanArgs {
+        name: "Phone".into(),
+        kind: "expense".into(),
+        account: "CARD".into(),
+        category: Some("CAR".into()),
+        amount: "300".into(),
+        recurrence: "monthly".into(),
+        for_whom: who.map(Into::into),
+        ..Default::default()
+    };
+    let out = e.svc.add_plan(&c, phone(Some("Pinpan"))).await.unwrap();
+    assert_eq!(out.data["plan"]["for"], "PINPAN");
+    assert!(e.svc.add_plan(&c, phone(None)).await.unwrap().data["plan"]["for"].is_null(), "по умолчанию — общий");
+    assert!(e.svc.add_plan(&c, phone(Some("NANNY"))).await.unwrap_err().0.contains("for"), "человек в архиве");
+
+    let id = e.plans.plans.lock().unwrap()[0].id;
+    let change = |a: UpdatePlanArgs| UpdatePlanArgs { id: id.to_string(), ..a };
+    let out = e.svc.update_plan(&c, change(UpdatePlanArgs { amount: Some("350".into()), ..Default::default() })).await;
+    assert_eq!(out.unwrap().data["plan"]["for"], "PINPAN", "без for получатель прежний");
+    let out =
+        e.svc.update_plan(&c, change(UpdatePlanArgs { for_whom: Some("all".into()), ..Default::default() })).await;
+    assert!(out.unwrap().data["plan"]["for"].is_null());
+
+    let pay = |date: &str| PayPlannedArgs { plan_id: plan().to_string(), date: date.into(), ..Default::default() };
+    for (whose, expected) in [("PINPAN", Some("PINPAN")), ("NANNY", None)] {
+        *e.plans.person.lock().unwrap() = Some(whose.into());
+        e.svc.pay_planned(&c, pay("2026-10-20")).await.unwrap();
+        let tx = e.ledger.txs.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(tx.for_person_code.as_deref(), expected, "{whose}");
+    }
 }
 
 #[tokio::test]

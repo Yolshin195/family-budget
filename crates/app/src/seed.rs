@@ -350,6 +350,7 @@ async fn plan(
         start_on: start,
         end_on: None,
         active: true,
+        for_person_code: None,
     };
     Ok(s.planning.create(p, by, input).await?.id)
 }
@@ -491,6 +492,7 @@ async fn fill_family(s: &Services, p: Uuid, me: Uuid, anna: Uuid) -> AppResult<(
     };
     s.people.create(p, people::dto::CreatePersonDto { code: "PINPAN".into(), data: pinpan }).await?;
     let anna_code = s.people.of_member(p, anna).await?.map(|x| x.code);
+    let my_code = s.people.of_member(p, me).await?.map(|x| x.code);
 
     let start = day(3, 1);
     for (cat, period, amount) in [
@@ -569,6 +571,7 @@ async fn fill_family(s: &Services, p: Uuid, me: Uuid, anna: Uuid) -> AppResult<(
                 start_on: day(9, 12),
                 end_on: None,
                 active: true,
+                for_person_code: None,
             },
         )
         .await?
@@ -644,6 +647,13 @@ async fn fill_family(s: &Services, p: Uuid, me: Uuid, anna: Uuid) -> AppResult<(
         day(9, 2),
     )
     .await?;
+
+    // Личные планы — «Мои» и Анны; аренда, свет и вода остаются общими.
+    for (who, plans) in [(&my_code, vec![netflix, salary]), (&anna_code, vec![net, freelance])] {
+        if let Some(code) = who {
+            s.planning.assign(p, &plans, code).await?;
+        }
+    }
 
     // Прошлый месяц: все планы оплачены (кроме подработки — пропуск), плюс повседневные траты.
     for back in [1u32, 0] {

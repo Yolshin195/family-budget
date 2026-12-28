@@ -48,10 +48,6 @@ pub fn dict(key: &str) -> Option<Tr> {
         "unskipped_toast" => {
             ("Пропуск снят — снова ожидается", "Skip removed — expected again", "ยกเลิกการข้าม — รอชำระอีกครั้ง")
         }
-        "stop" => ("Остановить", "Stop", "หยุด"),
-        "resume" => ("Возобновить", "Resume", "เริ่มใหม่"),
-        "stopped_toast" => ("План остановлен", "Plan stopped", "หยุดแผนแล้ว"),
-        "resumed_toast" => ("План возобновлён", "Plan resumed", "เริ่มแผนใหม่แล้ว"),
         "legend" => ("Обозначения", "Legend", "คำอธิบาย"),
         "nothing_month" => {
             ("В этом месяце плановых операций нет", "No planned items this month", "เดือนนี้ไม่มีรายการตามแผน")
@@ -78,6 +74,59 @@ pub fn dict(key: &str) -> Option<Tr> {
             "No rate to the base currency — these amounts are left out of the month's totals:",
             "ไม่มีอัตราแลกเปลี่ยนเป็นสกุลหลัก — ยอดเหล่านี้ไม่รวมในยอดรวมของเดือน:",
         ),
+        "for_whom" => ("Для кого", "For whom", "สำหรับใคร"),
+        "for_all" => ("Для всех", "For everyone", "สำหรับทุกคน"),
+        "for_me" => ("Для себя", "For myself", "สำหรับตัวเอง"),
+        "for_hint" => (
+            "«Для всех» — общий платёж семьи. Имя — платёж одного человека.",
+            "“For everyone” is a shared family payment. A name means one person's payment.",
+            "“สำหรับทุกคน” คือการชำระร่วมของครอบครัว ชื่อคือการชำระของคนเดียว",
+        ),
+        "shared" => ("Общий", "Shared", "ส่วนรวม"),
+        "filter_all" => ("Все", "All", "ทั้งหมด"),
+        "filter_mine" => ("Мои", "Mine", "ของฉัน"),
+        "filter_empty" => ("По этому фильтру пусто", "Nothing under this filter", "ไม่มีรายการตามตัวกรองนี้"),
+        "filter_empty_text" => (
+            "Выберите «Все», чтобы увидеть остальные плановые операции.",
+            "Choose “All” to see the other planned items.",
+            "เลือก “ทั้งหมด” เพื่อดูรายการตามแผนอื่น",
+        ),
+        "group_expense" => ("Расходы", "Expenses", "รายจ่าย"),
+        "group_income" => ("Доходы", "Income", "รายรับ"),
+        "group_transfer" => ("Переводы", "Transfers", "การโอน"),
+        "count" => ("Всего", "Total", "รวม"),
+        "overdue_on" => ("просрочен {date}", "overdue {date}", "เลยกำหนด {date}"),
+        "finished" => ("завершён", "finished", "สิ้นสุดแล้ว"),
+        "mark" => ("Отметить", "Mark", "ทำเครื่องหมาย"),
+        "mark_start" => ("Отметить, для кого", "Mark who it's for", "ระบุว่าสำหรับใคร"),
+        "mark_hint" => {
+            ("Выберите строки и для кого они:", "Select rows and who they are for:", "เลือกรายการและระบุว่าสำหรับใคร:")
+        }
+        "mark_none" => ("Сначала выберите строки", "Select rows first", "เลือกรายการก่อน"),
+        "marked_toast" => ("Отмечено: {n}", "Marked: {n}", "ทำเครื่องหมายแล้ว: {n}"),
+        "active_hint" => (
+            "снимите отметку, чтобы поставить план на паузу",
+            "untick to pause the plan",
+            "ยกเลิกเครื่องหมายเพื่อหยุดแผนชั่วคราว",
+        ),
+        "trash" => ("Корзина", "Trash", "ถังขยะ"),
+        "trash_text" => (
+            "Удалённые планы. Вернуть можно в любой момент, прошлые оплаты никуда не пропадают.",
+            "Deleted plans. You can restore them at any time; past payments are never lost.",
+            "แผนที่ลบแล้ว กู้คืนได้ทุกเมื่อ การชำระที่ผ่านมาไม่หายไป",
+        ),
+        "trash_empty" => ("Корзина пуста", "Trash is empty", "ถังขยะว่างเปล่า"),
+        "trash_empty_text" => (
+            "Удалённые планы появятся здесь, и их можно будет вернуть.",
+            "Deleted plans will appear here, and you can restore them.",
+            "แผนที่ลบจะแสดงที่นี่ และกู้คืนได้",
+        ),
+        "trashed_toast" => ("План в корзине", "Plan moved to trash", "ย้ายแผนไปถังขยะแล้ว"),
+        "deleted_on" => ("удалён {date}", "deleted {date}", "ลบเมื่อ {date}"),
+        "restore" => ("Вернуть", "Restore", "กู้คืน"),
+        "not_in_trash" => {
+            ("Этого плана уже нет в корзине", "This plan is no longer in the trash", "แผนนี้ไม่อยู่ในถังขยะแล้ว")
+        }
         "nav_rates" => ("Курсы валют", "Exchange rates", "อัตราแลกเปลี่ยน"),
         _ => return None,
     })

@@ -429,6 +429,8 @@ pub struct Occurrence {
     pub account_code: String,
     pub category_code: Option<String>,
     pub to_account_code: Option<String>,
+    /// Для кого план; `None` — «Для всех».
+    pub for_person_code: Option<String>,
     pub transaction_id: Option<Uuid>,
 }
 
@@ -619,6 +621,8 @@ pub struct PlanDraft {
     pub start_on: NaiveDate,
     pub end_on: Option<NaiveDate>,
     pub active: bool,
+    /// Для кого (справочник людей); `None` — «Для всех».
+    pub for_person_code: Option<String>,
 }
 
 /// Сохранённая плановая операция.

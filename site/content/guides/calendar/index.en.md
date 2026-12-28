@@ -38,8 +38,8 @@ Not paying this month? Click "Skip" and it stops counting in the forecast. Chang
 
 ## 4. Manage your plans
 
-The "Planned items" button in the "Calendar" opens a list of all plans with their repeat, start date and amount. "Stop" pauses a plan: no new payments appear for it, while the ones already paid stay in the history. "Resume" turns it back on.
+The "Planned items" button in the "Calendar" opens a list of all plans: expenses, income and transfers are grouped, with the amount and the nearest date on the right and overdue ones in red. The "All", "Mine" and name buttons above the list show one person's plans. "Mark who it's for" changes several plans at once.
 
 ![The list of planned items](plans.en.webp)
 
-"Edit" opens the plan's form, where you can also delete it. If you change the start date, repeat or interval of a plan that already had payments, past payments and skips stay in the history: the old plan is closed and the new rule applies from today. The amount, account and category can be changed as before — that only affects payments not yet settled. Deleted it by mistake? Click "Undo" in the pop-up message. Claude can mark planned payments as paid too: see [How to connect Claude to your budget](@/guides/connect-claude/index.en.md).
+Click a row to open the plan's form. "For whom" shows whose payment it is: "For everyone" is a shared family payment. Untick "Active" to pause a plan: no new payments appear for it, while the ones already paid stay in the history. If you change the start date, repeat or interval of a plan that already had payments, past payments and skips stay in the history: the old plan is closed and the new rule applies from today. The amount, account and category can be changed as before — that only affects payments not yet settled. A deleted plan goes to the "Trash", and you can restore it from there at any time, together with its payments and skips. Claude can mark planned payments as paid too: see [How to connect Claude to your budget](@/guides/connect-claude/index.en.md).

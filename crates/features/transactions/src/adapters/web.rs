@@ -693,6 +693,9 @@ struct Prefill {
     date: String,
     /// Место (из быстрого ввода).
     place: String,
+    /// Для кого (из плана).
+    #[serde(rename = "for")]
+    for_person: String,
     back: String,
 }
 
@@ -1199,6 +1202,7 @@ async fn new_form(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(q)
         place_code: q.place,
         item_category: vec![q.category],
         item_amount: vec![if transfer { String::new() } else { q.amount }],
+        for_default: Some(q.for_person).filter(|v| !transfer && !v.is_empty()),
         ..Default::default()
     };
     form_page(&svc, page, None, f, None).await

@@ -3,7 +3,7 @@
 {% block title %}{% if id.is_some() %}{{ page.t("edit_title") }}{% else %}{{ page.t("new") }}{% endif %}{% endblock %}
 {% block heading %}{% if id.is_some() %}{{ page.t("edit_title") }}{% else %}{{ page.t("new") }}{% endif %}{% endblock %}
 {% block content %}
-{% call m::form_alert(error, "name,tx_kind,account_code,amount,category_code,to_account_code,recurrence,interval,start_on,end_on") %}{% endcall %}
+{% call m::form_alert(error, "name,tx_kind,account_code,amount,category_code,to_account_code,recurrence,interval,start_on,end_on,for_person_code") %}{% endcall %}
 <form method="post" class="card card-pad form max-w-2xl" data-form>
   <input type="hidden" name="_csrf" value="{{ page.csrf() }}">
   {% call m::i18n_fields(page, "name", page.t("name"), f.name, f.name_lang, f.name_ru, f.name_en, f.name_th, error) %}{% endcall %}
@@ -29,6 +29,14 @@
       {% for a in accounts %}<option value="{{ a.code }}" {% if f.to_account_code == a.code %}selected{% endif %}>{{ a.label }} · {{ a.tag }}</option>{% endfor %}
     </select>
     <p class="hint">{{ page.t("transfer_plan_hint") }}</p>{% call m::err(error, "to_account_code") %}{% endcall %}</div>
+  {% if self.choose_person() %}
+  <div class="field"><label class="label" for="for_person_code">{{ page.t("for_whom") }}</label>
+    <select class="input" id="for_person_code" name="for_person_code"{% call m::aria(error, "for_person_code") %}{% endcall %}>
+      <option value="">{{ page.t("for_all") }}</option>
+      {% for x in people %}<option value="{{ x.code }}" {% if self.for_person() == x.code %}selected{% endif %}>{{ x.label }}</option>{% endfor %}
+    </select>
+    <p class="hint">{{ page.t("for_hint") }}</p>{% call m::err(error, "for_person_code") %}{% endcall %}</div>
+  {% endif %}
   <div class="grid gap-4 sm:grid-cols-2">
     <div class="field"><label class="label" for="recurrence">{{ page.t("recurrence") }}</label>
       <select class="input" id="recurrence" name="recurrence">{% for r in recurrences %}<option value="{{ r }}" {% if f.recurrence == **r %}selected{% endif %}>{{ page.t(r) }}</option>{% endfor %}</select></div>
@@ -40,11 +48,11 @@
     <div class="field"><label class="label" for="end_on">{{ page.t("end_on") }} <span class="label-note">· {{ page.t("optional") }}</span></label>
       <input class="input" type="date" id="end_on" name="end_on" value="{{ f.end_on }}"{% call m::aria(error, "end_on") %}{% endcall %}>{% call m::err(error, "end_on") %}{% endcall %}</div>
   </div>
-  <label class="checkbox"><input type="checkbox" name="active" {% if !f.active.is_empty() %}checked{% endif %}><span>{{ page.t("active") }}</span></label>
+  <label class="checkbox"><input type="checkbox" name="active" {% if !f.active.is_empty() %}checked{% endif %}><span>{{ page.t("active") }} <span class="label-note">· {{ page.t("active_hint") }}</span></span></label>
   <div class="form-actions">
     <button class="btn-primary">{{ page.t("save") }}</button>
-    <a href="/planning/plans" class="btn-ghost">{{ page.t("cancel") }}</a>
-    {% if let Some(pid) = id %}<button formaction="/planning/plans/{{ pid }}/delete" formnovalidate class="btn-ghost text-danger ml-auto">
+    <a href="{{ back }}" class="btn-ghost">{{ page.t("cancel") }}</a>
+    {% if let Some(pid) = id %}<button formaction="/planning/plans/{{ pid }}/delete{{ self.query() }}" formnovalidate class="btn-ghost text-danger ml-auto">
       <svg class="icon" aria-hidden="true"><use href="{{ page.icon("trash-2") }}"></use></svg>{{ page.t("delete") }}</button>{% endif %}
   </div>
 </form>

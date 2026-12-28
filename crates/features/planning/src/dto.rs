@@ -1,13 +1,13 @@
 //! Контракт HTTP API фичи «Планирование» и преобразования DTO ⇄ домен.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use kernel::i18n::Lang;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::domain::{Name, Plan, PlanData, Recurrence};
+use crate::domain::{Name, Plan, PlanData, Recurrence, TrashedPlan};
 
 /// Плановая операция: создание и изменение.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -48,6 +48,18 @@ pub struct PlanInput {
     pub end_on: Option<NaiveDate>,
     #[serde(default = "yes")]
     pub active: bool,
+    /// Для кого (код из справочника людей); `all` или "" — «Для всех». Не указано — при правке остаётся прежним
+    #[serde(default)]
+    #[schema(example = "PINPAN")]
+    pub for_person_code: Option<String>,
+}
+
+/// «Для всех» в запросах (код человека таким быть не может — его занимает справочник).
+pub const ALL: &str = "all";
+
+/// Получатель из запроса: `all` или пусто — «Для всех» явно.
+pub fn recipient_of(value: Option<String>) -> Option<Option<String>> {
+    value.map(|v| Some(v.trim().to_string()).filter(|v| !v.is_empty() && !v.eq_ignore_ascii_case(ALL)))
 }
 
 fn one() -> u32 {
@@ -81,6 +93,22 @@ pub struct PlanDto {
     pub series_id: Uuid,
     /// Даты правила раньше этой план не даёт — они в прежнем плане серии.
     pub effective_from: Option<NaiveDate>,
+    /// Для кого (код из справочника людей); пусто — «Для всех»
+    pub for_person_code: Option<String>,
+}
+
+/// План в корзине.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct TrashedPlanDto {
+    pub plan: PlanDto,
+    pub deleted_at: DateTime<Utc>,
+    pub deleted_by: Option<Uuid>,
+}
+
+impl From<TrashedPlan> for TrashedPlanDto {
+    fn from(t: TrashedPlan) -> Self {
+        Self { plan: t.plan.into(), deleted_at: t.deleted_at, deleted_by: t.deleted_by }
+    }
 }
 
 /// Вхождение плана на конкретную дату.
@@ -133,6 +161,7 @@ impl PlanInput {
             start_on: self.start_on,
             end_on: self.end_on,
             active: self.active,
+            for_person_code: recipient_of(self.for_person_code),
         })
     }
 }
@@ -159,6 +188,7 @@ impl From<Plan> for PlanDto {
             created_by: p.created_by,
             series_id: p.series_id,
             effective_from: p.effective_from,
+            for_person_code: p.for_person_code,
         }
     }
 }
