@@ -422,3 +422,16 @@ async fn overview_asks_for_balance_first() {
     assert!(!o.start.fresh(), "остаток указан — минус настоящий");
     assert_eq!(o.free.unwrap().free, dec("-40"));
 }
+
+/// Учёт ведут давно, остаток не указывали, в этом месяце трат нет: цифры не прячутся за подсказками.
+#[tokio::test]
+async fn overview_of_old_budget_without_opening() {
+    let src = Dated {
+        lines: vec![(d(8, 1), "INCOME", "THB", "5000"), (d(8, 9), "EXPENSE", "THB", "5040")],
+        plans: vec![],
+        accounts: vec![("CASH", "THB", false, "-40", false)],
+    };
+    let o = overview(src, d(10, 18), d(10, 18)).await;
+    assert!(!o.start.fresh());
+    assert_eq!(o.free.unwrap().free, dec("-40"));
+}

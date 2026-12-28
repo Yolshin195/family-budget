@@ -90,6 +90,11 @@ pub fn dict(key: &str) -> Option<Tr> {
             "Payments until the end of the month exceed the money in your accounts.",
             "รายการที่ต้องจ่ายถึงสิ้นเดือนมากกว่าเงินในบัญชี",
         ),
+        "minus_text" => (
+            "На счетах меньше нуля. Проверьте остатки и записанные доходы.",
+            "Your accounts are below zero. Check the balances and the recorded income.",
+            "ยอดในบัญชีต่ำกว่าศูนย์ ตรวจสอบยอดคงเหลือและรายรับที่บันทึกไว้",
+        ),
         "nothing_left" => (
             "Всё, что есть на счетах, уйдёт на платежи этого месяца.",
             "Everything in your accounts goes to this month's payments.",

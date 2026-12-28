@@ -306,10 +306,10 @@ impl BudgetService {
         for h in holdings.iter().filter(|h| !h.savings) {
             balance = balance || d.accounts.has_opening(project_id, &h.code).await?;
         }
-        let year_ago = today - Days::new(365);
-        let expense = !spent.is_zero()
-            || !before.is_zero()
-            || d.facts.lines(project_id, year_ago, month.to).await?.iter().any(|l| l.kind == "EXPENSE");
+        // Доходы записаны — учёт ведут давно: минус на счетах настоящий, подсказки новичка ни к чему.
+        let year = d.facts.lines(project_id, today - Days::new(365), month.to).await?;
+        balance = balance || year.iter().any(|l| l.kind == "INCOME");
+        let expense = year.iter().any(|l| l.kind == "EXPENSE");
         let plan = !open.is_empty()
             || !d.plans.open(project_id, tomorrow, today + Days::new(366), today, lang).await?.is_empty();
 

@@ -231,6 +231,8 @@ struct Line {
 struct FreeView {
     /// Денег до конца месяца не хватает.
     short: bool,
+    /// На счетах меньше нуля: дело не в платежах, а в неполных записях.
+    minus_on_accounts: bool,
     until: String,
     value: String,
     per_day: String,
@@ -350,6 +352,7 @@ fn free_view(page: &PageCtx, base: &str, f: &Free, today: NaiveDate, month_end: 
     };
     FreeView {
         short: shortage,
+        minus_on_accounts: f.on_accounts < Decimal::ZERO,
         until: page
             .t(if shortage { "short_until" } else { "free_until" })
             .replace("{date}", &day_month(lang, month_end)),
@@ -485,7 +488,7 @@ async fn main_page(svc: Arc<BudgetService>, page: PageCtx, q: Params) -> PageRes
         next: if past { month_href(&period.next()) } else { String::new() },
         missing_rates: o.missing_rates.join(", "),
         steps: o.start.fresh().then_some(o.start),
-        ready: o.start.expense,
+        ready: o.start.expense || !o.report.income_fact.is_zero(),
         balance_href: match o.report.accounts.as_slice() {
             [one] => format!("/accounts/{}/edit", kernel::web::url_segment(&one.code)),
             _ => "/accounts".to_string(),
