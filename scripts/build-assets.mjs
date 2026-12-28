@@ -57,8 +57,9 @@ await sharp(mark, { density: 300 }).resize(192, 192).png().toFile(`${out}/icon-1
 await sharp(mark, { density: 300 }).resize(512, 512).png().toFile(`${out}/icon-512.png`);
 await sharp(maskable, { density: 300 }).resize(512, 512).png().toFile(`${out}/icon-maskable-512.png`);
 await sharp(readFileSync('web/brand/og.svg')).resize(1200, 630).png({ compressionLevel: 9 }).toFile(`${out}/og.png`);
-// Скриншот «Обзора» для лендинга: web/brand/overview.png (снимок экрана) → WebP 1280×800
-if (existsSync('web/brand/overview.png')) {
-  await sharp('web/brand/overview.png').resize(1280, 800, { fit: 'cover', position: 'top' }).webp({ quality: 80 }).toFile(`${out}/overview.webp`);
+// Скриншоты «Обзора» для лендинга на трёх языках: web/brand/overview.<язык>.png (снимок экрана) → WebP 1280×800
+for (const lang of ['ru', 'en', 'th']) {
+  const shot = `web/brand/overview.${lang}.png`;
+  if (existsSync(shot)) await sharp(shot).resize(1280, 800, { fit: 'cover', position: 'top' }).webp({ quality: 80 }).toFile(`${out}/overview.${lang}.webp`);
 }
 console.log('статика собрана:', out);

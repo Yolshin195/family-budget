@@ -33,9 +33,9 @@ pub fn dict(key: &str) -> Option<Tr> {
             "รายจ่าย บัญชีหลายสกุลเงิน วงเงิน และการชำระประจำ — รวมไว้ที่เดียวในภาษาที่ทุกคนเข้าใจ บันทึกรายจ่ายใน 5 วินาที หรือแค่บอก Claude",
         ),
         "hero.alt" => (
-            "Экран «Обзор»: бюджет месяца по категориям с лимитами",
-            "The Overview screen: the month's budget by category with limits",
-            "หน้าภาพรวม: งบของเดือนตามหมวดหมู่พร้อมวงเงิน",
+            "Экран «Обзор»: сколько денег свободно до конца месяца",
+            "The Overview screen: how much is left to spend until the end of the month",
+            "หน้าภาพรวม: ใช้ได้อีกเท่าไรถึงสิ้นเดือน",
         ),
         "benefits.title" => ("Что умеет", "What it does", "ทำอะไรได้บ้าง"),
         "b1.title" => ("Общий и личный бюджет", "Shared and personal budgets", "งบส่วนรวมและส่วนตัว"),

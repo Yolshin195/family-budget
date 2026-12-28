@@ -2,7 +2,7 @@
 {#- Лендинг: тексты — в [extra] content/_index{,.en,.th}.md, порядок блоков и иконки — здесь и там же.
     «Посмотреть демо» ведёт на лендинг приложения: POST /demo принимает запросы только со своего адреса. -#}
 {% block head %}
-  <link rel="preload" as="image" href="{{ get_url(path='assets/overview.webp') }}" type="image/webp" fetchpriority="high">
+  <link rel="preload" as="image" href="{{ get_url(path='assets/overview.' ~ lang ~ '.webp') }}" type="image/webp" fetchpriority="high">
   {%- set x = section.extra %}
   <script type="application/ld+json">{{ {
     "@context": "https://schema.org",
@@ -30,7 +30,7 @@
       </p>
     </div>
     <figure class="hero-shot">
-      <img src="{{ get_url(path='assets/overview.webp') }}" width="1280" height="800" alt="{{ x.hero.alt }}" fetchpriority="high" decoding="async">
+      <img src="{{ get_url(path='assets/overview.' ~ lang ~ '.webp') }}" width="1280" height="800" alt="{{ x.hero.alt }}" fetchpriority="high" decoding="async">
     </figure>
   </div>
 </section>

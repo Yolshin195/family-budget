@@ -6,7 +6,7 @@ description = "A shared and personal family budget: add an expense in 5 seconds 
 badge = "New: log spending by voice or receipt photo with Claude"
 title = "A family budget you keep together"
 subtitle = "Spending, accounts in different currencies, limits and regular payments — in one place and in everyone's language. Logging an expense takes 5 seconds, or just tell Claude."
-alt = "The Overview screen: the month's budget by category with limits"
+alt = "The Overview screen: how much is left to spend until the end of the month"
 
 [extra.benefits]
 title = "What it does"

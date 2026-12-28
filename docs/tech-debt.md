@@ -64,7 +64,7 @@
 | № | Область | Где | Проблема | Тр. | Что сделать |
 |---|---|---|---|---|---|
 | 44 | Документация | `README.md` (134 теста, нет mcp), `docs/tz-v3.md`, `docs/mcp-plan.md`, `*/FEATURE.md`, `scripts/screenshot.mjs` | Разошлась с кодом | S | Обновить; не писать цифры вручную |
-| 45 | Мусор | «ТЗ Семейная бухгалтерия.md» (v1); `specs/*.json` (копии `feature.json`); 28 `#[allow(dead_code…)]`; `kernel/src/web.rs` (`escape` без `'`, `money`, `nav_items`, `is_htmx`, `csrf_of`); `web/brand/overview.png` | Мёртвый код и устаревшие файлы | S | Удалить |
+| 45 | Мусор | «ТЗ Семейная бухгалтерия.md» (v1); `specs/*.json` (копии `feature.json`); 28 `#[allow(dead_code…)]`; `kernel/src/web.rs` (`escape` без `'`, `money`, `nav_items`, `is_htmx`, `csrf_of`); `web/brand/overview.*.png` | Мёртвый код и устаревшие файлы | S | Удалить |
 | 46 | «Что нового» | `site/content/releases/next/`; `release-notes.yml:48` | У PR #34 (символ валюты) нет записи; проверку проходит любая правка в `releases/` | S | Добавить запись; требовать новый файл в `next/` |
 | 47 | `.dockerignore` | `.dockerignore` и `.containerignore` | С Docker в контекст сборки попадают `backups/` (дампы БД) и `site/` | S | Один белый список |
 | 48 | Дубли в инфраструктуре | Makefile, `site.yml`, `ci.yml`, `docker-publish.yml`, `build-assets.mjs`/`build-site.mjs` | Версия Zola в трёх местах, тест-джоб в двух workflow, сборка спрайта ×2, `app.js` (793 строки) в каталоге артефактов; prod `clients.json` без MCP-клиента | S | Одно место для версий, reusable workflow |
