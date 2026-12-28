@@ -92,6 +92,11 @@ impl Public {
         asset_url(name)
     }
 
+    /// Скриншот «Обзора» на языке страницы.
+    fn shot(&self) -> String {
+        asset_url(&format!("overview.{}.webp", self.lang.code()))
+    }
+
     fn abs_asset(&self, name: &str) -> String {
         format!("{}{}", self.base, asset_url(name))
     }
@@ -128,6 +133,9 @@ impl LandingPage {
     }
     fn asset(&self, name: &str) -> String {
         self.p.asset(name)
+    }
+    fn shot(&self) -> String {
+        self.p.shot()
     }
     fn icon(&self, name: &str) -> String {
         self.p.icon(name)

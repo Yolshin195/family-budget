@@ -16,6 +16,8 @@ The Overview is the first page you see after signing in. It has two tabs: "Summa
 
 The large figure "Left to spend until …" is the money in all your accounts minus the calendar payments still waiting to be paid until the end of the month, overdue ones included. Below it you can see how much that is per day. Income that hasn't arrived yet isn't counted — it has a line of its own. Accounts of the "Savings" type aren't counted either. Click "How it is calculated" to open the list of accounts and payments behind the figure. If the payments exceed the money, you'll see "Short until …" instead.
 
+!["Summary": left to spend until the end of the month, spent, received and overdue payments](main.en.webp)
+
 Under the figure are the amounts spent and received in the month, "Needs attention" (overdue payments and limits that are running out), "Where the money went" — the five largest categories, and "Upcoming payments". The arrows next to the month take you to past months.
 
 A new budget shows three steps instead of figures: enter the account balance, record the first expense and add a regular payment.

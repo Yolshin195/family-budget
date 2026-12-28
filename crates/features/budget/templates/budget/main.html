@@ -44,7 +44,7 @@
   <section class="card ov-hero" aria-labelledby="h-free">
     <h2 class="ov-label" id="h-free">{{ f.until }}</h2>
     <p class="ov-big{% if f.short %} text-danger{% endif %}">{{ f.value }}<span class="ov-cur">{{ page.cur(base) }}</span></p>
-    <p class="text-muted">{% if f.short && f.minus_on_accounts %}{{ page.t("minus_text") }}{% else if f.short %}{{ page.t("short_text") }}{% else if f.per_day.is_empty() %}{{ page.t("nothing_left") }}{% else %}{{ page.t("per_day_a") }} {{ f.per_day }}&nbsp;{{ page.cur(base) }} {{ page.t("per_day_b") }} {{ f.days_left }}{% endif %}</p>
+    <p class="text-muted">{% if f.short && f.minus_on_accounts %}{{ page.t("minus_text") }}{% else if f.short %}{{ page.t("short_text") }}{% else if f.per_day.is_empty() %}{{ page.t("nothing_left") }}{% else %}{{ page.t("per_day_a") }} {{ f.per_day }}&nbsp;{{ page.cur(base) }} {{ page.t("per_day_b") }}&nbsp;{{ f.days_left }}{% endif %}</p>
     <svg class="ov-bar{% if f.short %} ov-bar-short{% endif %}" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="ov-bar-rest" width="100" height="10"></rect><rect class="ov-bar-part" width="{{ f.bar }}" height="10"></rect></svg>
     <div class="ov-keys">
       <p>{% if f.short %}{{ page.t("have") }}{% else %}{{ page.t("to_pay") }}{% endif %}<br><b>{% if f.short %}{{ f.on_accounts }}{% else %}{{ f.to_pay }}{% endif %}&nbsp;{{ page.cur(base) }}</b></p>

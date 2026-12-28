@@ -106,7 +106,8 @@
   .btn-ghost.text-danger:hover { background: rgb(var(--danger-soft)); color: rgb(var(--danger)); }
 
   /* поля: метка сверху, ошибка под полем */
-  .field { @apply mb-0 flex flex-col gap-1.5; }
+  /* min-w-0: fieldset иначе не уже своего содержимого — вкладки типа операции распирали форму на телефоне. */
+  .field { @apply mb-0 flex min-w-0 flex-col gap-1.5; }
   .label { @apply block text-sm font-medium text-default; }
   .label-note { @apply font-normal text-subtle; }
   .hint { @apply text-xs text-subtle; }
@@ -366,6 +367,9 @@
   @media (hover: none) { .row-add { @apply opacity-100; } }
   .meter { @apply flex items-center gap-2; }
   .meter-bar { @apply h-2 w-full min-w-16 flex-1; }
+  /* Широкая полоса: rx из SVG растянулся бы вместе с ней (острые концы), поэтому скругляет рамка. */
+  .ov-meter, .loan-bar { @apply overflow-hidden rounded; }
+  .ov-meter rect, .loan-bar rect { rx: 0; }
   .meter-track { fill: rgb(var(--sunken)); }
   .meter-fill { fill: rgb(var(--income)); }
   .meter-warn .meter-fill { fill: rgb(var(--warn-bar)); }

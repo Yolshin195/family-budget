@@ -813,3 +813,15 @@ fn loan_texts_are_translated() {
     }
     assert!(LoanKind::ALL.iter().all(|k| crate::i18n::dict(k.as_str()).is_some()));
 }
+
+/// «Отметить» на «Обзоре»: после оплаты человек возвращается туда же, чужие адреса ведут в календарь.
+#[test]
+fn back_to_the_overview() {
+    use crate::adapters::web::safe_back;
+    for own in ["/budget", "/budget?month=2026-11", "/planning?month=2026-12&for=me", "/loans/1"] {
+        assert_eq!(safe_back(own), own);
+    }
+    for other in ["", "https://example.com", "//example.com/budget", "/projects"] {
+        assert_eq!(safe_back(other), "/planning");
+    }
+}

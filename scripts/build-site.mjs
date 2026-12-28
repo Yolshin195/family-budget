@@ -1,6 +1,6 @@
 // Ассеты сайта (site/, Zola) — в site/static/assets (не коммитятся, собираются перед `zola build`):
 // CSS из той же дизайн-системы, что приложение (styles/app.css + site/styles/site.css, Tailwind),
-// спрайт иконок Lucide, шрифты, favicon, OG-картинка и скриншот «Обзора» из crates/app/static.
+// спрайт иконок Lucide, шрифты, favicon, OG-картинка и скриншоты «Обзора» из crates/app/static.
 // Запуск: `npm run site:assets` (или `make site`).
 import { readFileSync, writeFileSync, copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -15,7 +15,7 @@ mkdirSync(build, { recursive: true });
 // Шрифты и картинки — те же, что у приложения (их собирает scripts/build-assets.mjs)
 const app = 'crates/app/static';
 for (const f of ['inter-latin.woff2', 'inter-latin-ext.woff2', 'inter-cyrillic.woff2', 'noto-sans-thai.woff2']) copyFileSync(`${app}/${f}`, `${out}/fonts/${f}`);
-for (const f of ['favicon.svg', 'favicon-32.png', 'apple-touch-icon.png', 'og.png', 'overview.webp']) copyFileSync(`${app}/${f}`, `${out}/${f}`);
+for (const f of ['favicon.svg', 'favicon-32.png', 'apple-touch-icon.png', 'og.png', 'overview.ru.webp', 'overview.en.webp', 'overview.th.webp']) copyFileSync(`${app}/${f}`, `${out}/${f}`);
 
 // Спрайт иконок: имена из шаблонов и Markdown ({{ <icon name="…" /> }}); новую иконку — добавить сюда
 const icons = [

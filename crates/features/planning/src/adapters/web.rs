@@ -317,8 +317,10 @@ struct BackQuery {
     back: String,
 }
 
-fn safe_back(back: &str) -> String {
-    if back.starts_with("/planning") || back.starts_with("/loans") { back.to_string() } else { "/planning".to_string() }
+/// Куда вернуться после оплаты или пропуска: календарь, кредиты или «Обзор» (платежи открывают и оттуда).
+pub(crate) fn safe_back(back: &str) -> String {
+    let own = ["/planning", "/loans", "/budget"].iter().any(|p| back.starts_with(p));
+    if own { back.to_string() } else { "/planning".to_string() }
 }
 
 async fn occurrence(
