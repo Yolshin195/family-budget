@@ -8,6 +8,8 @@ mod adapters;
 mod domain;
 pub mod dto;
 mod i18n;
+mod loan;
+mod loans;
 mod ports;
 mod service;
 #[cfg(test)]
@@ -22,14 +24,19 @@ use utoipa::OpenApi;
 
 pub use domain::ToBase;
 pub use dto::{OccurrenceDto, PlanDto};
+pub use loan::LoanKind;
+pub use loans::{LoanInput, LoanView};
 pub use ports::{
-    AccountsLookup, CategoriesLookup, Deps, PaidRef, PaymentsLookup, PeopleLookup, PersonInfo, RatesLookup,
+    AccountsLookup, CategoriesLookup, Deps, NewPayment, PaidRef, PaymentsLookup, PaymentsWriter, PeopleLookup,
+    PersonInfo, RatesLookup,
 };
 /// Use cases фичи.
 pub use service::PlanningService as Service;
 
 pub const NAME: &str = "planning";
 pub const MOUNT: &str = "/planning";
+/// Второй раздел фичи — «Кредиты»: те же планы, свои страницы и пункт меню.
+pub const LOANS: &str = "loans";
 
 pub fn api(ctx: &AppContext, deps: Deps) -> Arc<Service> {
     let repo = adapters::postgres::PostgresPlanRepository::new(ctx.pool.clone());
@@ -54,6 +61,32 @@ pub fn feature(api: Arc<Service>) -> Feature {
                 group: NavGroup::Main,
                 order: 30,
                 mobile: true,
+            }),
+            root: None,
+            account: None,
+        }),
+    }
+}
+
+/// Раздел «Кредиты» — страницы той же фичи под своим адресом; таблицы и REST — у [`feature`].
+pub fn loans_feature(api: Arc<Service>) -> Feature {
+    Feature {
+        name: LOANS,
+        mount: "/loans",
+        migrator: sqlx::migrate::Migrator::DEFAULT,
+        router: axum::Router::new(),
+        openapi: utoipa::openapi::OpenApiBuilder::new().build(),
+        web: Some(Web {
+            pages: adapters::loans_web::router(api),
+            public: None,
+            nav: Some(NavItem {
+                feature: LOANS,
+                href: "/loans",
+                label: i18n::dict("loan.title").unwrap_or((LOANS, LOANS, LOANS)),
+                icon: "landmark",
+                group: NavGroup::Main,
+                order: 35,
+                mobile: false,
             }),
             root: None,
             account: None,

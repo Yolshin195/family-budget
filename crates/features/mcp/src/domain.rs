@@ -632,6 +632,63 @@ pub struct Plan {
     pub draft: PlanDraft,
 }
 
+/// Кредит для записи: карточка поверх плана платежей (фича `planning`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoanDraft {
+    /// EQUAL / BY_MONTH / CARD / MORTGAGE
+    pub kind: String,
+    pub name: Name,
+    pub account_code: String,
+    pub category_code: String,
+    /// Для кого (справочник людей); `None` — «Для всех».
+    pub for_person_code: Option<String>,
+    /// Платёж раз в месяц, в валюте счёта; у сумм по месяцам не нужен.
+    pub amount: Decimal,
+    /// Ближайший платёж.
+    pub first_on: NaiveDate,
+    /// Сколько платежей осталось; `None` — срок не известен.
+    pub payments_left: Option<usize>,
+    /// Дата и сумма каждого платежа — у сумм по месяцам.
+    pub amounts: Vec<(NaiveDate, Decimal)>,
+    /// Долг из выписки и дата, на которую он верен (`None` — сегодня, если изменился).
+    pub debt: Option<Decimal>,
+    pub debt_on: Option<NaiveDate>,
+}
+
+/// Платёж кредита.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoanPayment {
+    /// План и дата — для `pay_planned` и `skip_planned`.
+    pub plan_id: Uuid,
+    pub date: NaiveDate,
+    /// EXPECTED / OVERDUE / PAID / SKIPPED
+    pub status: String,
+    pub amount: Decimal,
+    pub currency: String,
+    pub transaction_id: Option<Uuid>,
+}
+
+/// Сохранённый кредит.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Loan {
+    pub id: Uuid,
+    /// Как он есть — отправная точка правки.
+    pub draft: LoanDraft,
+    pub currency: String,
+    pub debt_on: Option<NaiveDate>,
+    pub closed_on: Option<NaiveDate>,
+    /// Все платежи по дате; у кредита без срока — прошлые и несколько ближайших.
+    pub payments: Vec<LoanPayment>,
+    /// Срока нет или он не указан: сколько осталось, посчитать нельзя.
+    pub endless: bool,
+}
+
+impl Loan {
+    pub fn open(&self) -> impl Iterator<Item = &LoanPayment> {
+        self.payments.iter().filter(|p| p.status == "EXPECTED" || p.status == "OVERDUE")
+    }
+}
+
 /// Место (справочник `places`): название не переводится — имя собственное. Места — дерево: сеть → магазин.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Place {
@@ -682,6 +739,7 @@ pub const ACCOUNT_KINDS: [&str; 4] = ["CASH", "CARD", "BANK", "SAVINGS"];
 pub const PLACE_KINDS: [&str; 6] = ["SHOP", "CAFE", "MARKET", "ONLINE", "SERVICE", "OTHER"];
 pub const CATEGORY_KINDS: [&str; 2] = ["EXPENSE", "INCOME"];
 pub const PLAN_KINDS: [&str; 3] = ["EXPENSE", "INCOME", "TRANSFER"];
+pub const LOAN_KINDS: [&str; 4] = ["EQUAL", "BY_MONTH", "CARD", "MORTGAGE"];
 pub const LIMIT_PERIODS: [&str; 3] = ["WEEK", "MONTH", "YEAR"];
 pub const RECURRENCES: [&str; 5] = ["ONCE", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
 

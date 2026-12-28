@@ -8,19 +8,71 @@ use kernel::code::{ensure_ref, normalize};
 use kernel::error::{AppError, AppResult};
 use kernel::i18n::Lang;
 use kernel::web::Choice;
+use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use crate::domain::{Due, Plan, ToBase, status};
 use crate::dto::{OccurrenceDto, PlanDto, PlanInput, TrashedPlanDto, recipient_of};
-use crate::ports::{Deps, PersonInfo, PlanRepository};
+use crate::loan::Amounts;
+use crate::ports::{Deps, PaidRef, PersonInfo, PlanRepository};
 
 pub struct PlanningService {
-    repo: Arc<dyn PlanRepository>,
-    deps: Deps,
+    pub(crate) repo: Arc<dyn PlanRepository>,
+    pub(crate) deps: Deps,
+}
+
+/// Всё, из чего складываются вхождения: оплаты, пропуски и свои суммы дат.
+pub(crate) struct Facts {
+    paid: HashMap<(Uuid, NaiveDate), PaidRef>,
+    skips: HashSet<(Uuid, NaiveDate)>,
+    amounts: HashMap<Uuid, Amounts>,
+    currencies: HashMap<String, String>,
+}
+
+impl Facts {
+    /// Свои суммы дат плана.
+    pub(crate) fn amounts(&self, plan: Uuid) -> Amounts {
+        self.amounts.get(&plan).cloned().unwrap_or_default()
+    }
+
+    /// Оплаченные и пропущенные даты плана.
+    pub(crate) fn solved(&self, plan: Uuid) -> BTreeSet<NaiveDate> {
+        self.paid.keys().chain(self.skips.iter()).filter(|k| k.0 == plan).map(|k| k.1).collect()
+    }
+
+    /// Валюта счёта.
+    pub(crate) fn currency(&self, account: &str) -> String {
+        self.currencies.get(account).cloned().unwrap_or_default()
+    }
+
+    /// Вхождение плана на дату его правила. `None` — его нет: план остановлен или в этом месяце платежа нет.
+    pub(crate) fn occurrence(&self, plan: &Plan, date: NaiveDate, today: NaiveDate) -> Option<OccurrenceDto> {
+        let key = (plan.id, date);
+        let (paid, skipped) = (self.paid.get(&key), self.skips.contains(&key));
+        let own = self.amounts.get(&plan.id).and_then(|a| a.get(&date)).copied();
+        // Остановленный план показывает только уже решённые вхождения.
+        if paid.is_none() && !skipped && (!plan.active || own.is_some_and(|a| a.is_zero())) {
+            return None;
+        }
+        let st = status(date, today, paid.map(|p| (p.transaction_id, p.amount, p.paid_on)), skipped);
+        let mut dto = PlanDto::from(plan.clone());
+        // Своя сумма месяца — ожидаемая сумма этого вхождения: её видят календарь, обзор, ассистент и «Оплатил».
+        dto.amount = own.filter(|a| !a.is_zero()).unwrap_or(plan.amount);
+        Some(OccurrenceDto {
+            plan: dto,
+            date,
+            status: st.code().into(),
+            currency: self.currency(&plan.account_code),
+            transaction_id: paid.map(|p| p.transaction_id),
+            paid_amount: paid.map(|p| p.amount),
+            paid_currency: paid.map(|p| p.currency.clone()),
+            paid_on: paid.map(|p| p.paid_on),
+        })
+    }
 }
 
 /// Весь разумный диапазон дат: решения по планам за всё время.
-fn all_dates() -> (NaiveDate, NaiveDate) {
+pub(crate) fn all_dates() -> (NaiveDate, NaiveDate) {
     (NaiveDate::from_ymd_opt(1900, 1, 1).unwrap_or_default(), NaiveDate::from_ymd_opt(2999, 12, 31).unwrap_or_default())
 }
 
@@ -71,6 +123,13 @@ impl PlanningService {
         let before = self.load(project_id, id).await?;
         let mut plan = before.clone();
         plan.change(input.into_domain().map_err(AppError::Validation)?).map_err(AppError::Validation)?;
+        // Кредит: даты и срок платежей меняют в его карточке.
+        if self.loan_of(project_id, &before).await?.is_some() {
+            let same = plan.same_dates(&before) && plan.end_on == before.end_on && plan.active == before.active;
+            if !same || plan.tx_kind != before.tx_kind {
+                return Err(crate::loans::problem("", "err.loan_plan", &[]));
+            }
+        }
         self.check_refs(project_id, &plan).await?;
         self.check_person(project_id, plan.for_person_code.as_deref(), before.for_person_code.as_deref()).await?;
         if plan.same_dates(&before) || !before.has_dates_before(today) {
@@ -99,17 +158,39 @@ impl PlanningService {
     /// Удаление плана — в корзину: из календаря, списков и бюджета он пропадает, оплаты остаются в ленте,
     /// а вернуть его можно в любой момент ([`Self::restore`]).
     pub async fn delete(&self, project_id: Uuid, user_id: Uuid, id: Uuid) -> AppResult<()> {
-        if self.repo.trash(project_id, id, user_id).await? { Ok(()) } else { Err(not_found(id)) }
+        let plan = self.load(project_id, id).await?;
+        let ids = match self.loan_of(project_id, &plan).await? {
+            Some(loan) => self.series(project_id, loan.id).await?.iter().map(|p| p.id).collect(),
+            None => vec![id],
+        };
+        if self.repo.trash(project_id, &ids, user_id).await? { Ok(()) } else { Err(not_found(id)) }
     }
 
     /// Корзина: последние удалённые — сначала.
     pub async fn trashed(&self, project_id: Uuid) -> AppResult<Vec<TrashedPlanDto>> {
-        Ok(self.repo.trashed(project_id).await?.into_iter().map(Into::into).collect())
+        let loans: HashSet<Uuid> = self.repo.loans(project_id).await?.into_iter().map(|l| l.id).collect();
+        let list = self.repo.trashed(project_id).await?;
+        // Кредит — одной строкой: его последний план.
+        let newest = |p: &Plan| {
+            let same = list.iter().map(|t| &t.plan).filter(|x| x.series_id == p.series_id);
+            same.max_by_key(|x| x.effective_from).is_some_and(|x| x.id == p.id)
+        };
+        Ok(list
+            .iter()
+            .filter(|t| !loans.contains(&t.plan.series_id) || newest(&t.plan))
+            .map(|t| TrashedPlanDto { loan: loans.contains(&t.plan.series_id), ..t.clone().into() })
+            .collect())
     }
 
     /// Вернуть план из корзины — с тем же id, оплатами и пропусками.
     pub async fn restore(&self, project_id: Uuid, id: Uuid) -> AppResult<()> {
-        if self.repo.restore(project_id, id).await? { Ok(()) } else { Err(not_found(id)) }
+        let list = self.repo.trashed(project_id).await?;
+        let plan = &list.iter().find(|t| t.plan.id == id).ok_or_else(|| not_found(id))?.plan;
+        let ids = match self.loan_of(project_id, plan).await? {
+            Some(loan) => list.iter().map(|t| &t.plan).filter(|p| p.series_id == loan.id).map(|p| p.id).collect(),
+            None => vec![id],
+        };
+        if self.repo.restore(project_id, &ids).await? { Ok(()) } else { Err(not_found(id)) }
     }
 
     /// Отметить сразу несколько планов: для кого (`all` или пусто — «Для всех»). Возвращает, сколько отмечено.
@@ -131,6 +212,10 @@ impl PlanningService {
             solved.entry(p.plan_id).or_default().insert(p.plan_date);
         }
         for (plan, date) in self.repo.skips(project_id, from, to).await? {
+            solved.entry(plan).or_default().insert(date);
+        }
+        // Месяц кредита без платежа ждать не нужно.
+        for (plan, date, _) in self.repo.amounts(project_id).await?.into_iter().filter(|x| x.2.is_zero()) {
             solved.entry(plan).or_default().insert(date);
         }
         let none = BTreeSet::new();
@@ -159,44 +244,28 @@ impl PlanningService {
             return Err(AppError::Validation(format!("период: от 1 дня до {MAX_RANGE_DAYS} дней")));
         }
         let plans = self.repo.list(project_id).await?;
-        let currency_of: HashMap<String, String> =
-            self.deps.accounts.currencies(project_id).await?.into_iter().collect();
-        let mut paid_currency = HashMap::new();
-        let mut paid = HashMap::new();
-        for p in self.deps.payments.paid(project_id, from, to).await? {
-            paid_currency.insert((p.plan_id, p.plan_date), p.currency);
-            paid.insert((p.plan_id, p.plan_date), (p.transaction_id, p.amount, p.paid_on));
-        }
-        let skips: HashSet<(Uuid, NaiveDate)> = self.repo.skips(project_id, from, to).await?.into_iter().collect();
+        let facts = self.facts(project_id, from, to).await?;
         let mut out = Vec::new();
-        for plan in plans {
-            for date in plan.dates(from, to) {
-                let p = paid.get(&(plan.id, date)).copied();
-                // Остановленный план показывает только уже решённые вхождения.
-                if !plan.active && p.is_none() && !skips.contains(&(plan.id, date)) {
-                    continue;
-                }
-                let st = status(date, today, p, skips.contains(&(plan.id, date)));
-                let (transaction_id, paid_amount, paid_on) = match &st {
-                    crate::domain::Status::Paid { transaction_id, amount, paid_on } => {
-                        (Some(*transaction_id), Some(*amount), Some(*paid_on))
-                    }
-                    _ => (None, None, None),
-                };
-                out.push(OccurrenceDto {
-                    plan: plan.clone().into(),
-                    date,
-                    status: st.code().into(),
-                    currency: currency_of.get(&plan.account_code).cloned().unwrap_or_default(),
-                    transaction_id,
-                    paid_amount,
-                    paid_currency: transaction_id.and_then(|_| paid_currency.get(&(plan.id, date)).cloned()),
-                    paid_on,
-                });
-            }
+        for plan in &plans {
+            out.extend(plan.dates(from, to).into_iter().filter_map(|date| facts.occurrence(plan, date, today)));
         }
         out.sort_by(|a, b| a.date.cmp(&b.date).then(a.plan.name.cmp(&b.plan.name)));
         Ok(out)
+    }
+
+    /// Оплаты, пропуски и свои суммы для вхождений периода.
+    pub(crate) async fn facts(&self, project_id: Uuid, from: NaiveDate, to: NaiveDate) -> AppResult<Facts> {
+        let paid = self.deps.payments.paid(project_id, from, to).await?;
+        let mut amounts: HashMap<Uuid, Amounts> = HashMap::new();
+        for (plan, date, amount) in self.repo.amounts(project_id).await? {
+            amounts.entry(plan).or_default().insert(date, amount);
+        }
+        Ok(Facts {
+            paid: paid.into_iter().map(|p| ((p.plan_id, p.plan_date), p)).collect(),
+            skips: self.repo.skips(project_id, from, to).await?.into_iter().collect(),
+            amounts,
+            currencies: self.account_currencies(project_id).await?,
+        })
     }
 
     /// Одно вхождение (для страницы подтверждения).
@@ -227,7 +296,8 @@ impl PlanningService {
         date: NaiveDate,
     ) -> AppResult<Option<(String, bool)>> {
         let Some(plan) = self.repo.find(project_id, plan_id).await? else { return Ok(None) };
-        if !plan.occurs_on(date) {
+        let none = |x: &(Uuid, NaiveDate, Decimal)| x.0 == plan_id && x.1 == date && x.2.is_zero();
+        if !plan.occurs_on(date) || self.repo.amounts(project_id).await?.iter().any(none) {
             return Ok(None);
         }
         let skipped = self.repo.skips(project_id, date, date).await?.iter().any(|(p, _)| *p == plan_id);
@@ -239,19 +309,36 @@ impl PlanningService {
         self.repo.uses_category(project_id, code).await
     }
 
-    /// Пропустить вхождение (без транзакции).
-    pub async fn skip(&self, project_id: Uuid, user_id: Uuid, plan_id: Uuid, date: NaiveDate) -> AppResult<()> {
+    /// Пропустить вхождение (без транзакции). У кредита со сроком пропущенный платёж переносится в конец: долг от
+    /// пропуска не уменьшается; тогда в ответе — его новая дата.
+    pub async fn skip(
+        &self,
+        project_id: Uuid,
+        user_id: Uuid,
+        plan_id: Uuid,
+        date: NaiveDate,
+    ) -> AppResult<Option<NaiveDate>> {
         let today = chrono::Local::now().date_naive();
         let occ = self.occurrence(project_id, plan_id, date, today).await?;
         if occ.status == "PAID" {
             return Err(AppError::Conflict("вхождение уже оплачено — сначала удалите транзакцию".into()));
         }
-        self.repo.add_skip(project_id, plan_id, date, user_id).await
+        if occ.status == "SKIPPED" {
+            return Ok(None);
+        }
+        if let Some(to) = self.skip_loan(project_id, user_id, &occ.plan, date).await? {
+            return Ok(Some(to));
+        }
+        self.repo.add_skip(project_id, plan_id, date, user_id).await?;
+        Ok(None)
     }
 
     /// Вернуть пропущенное вхождение в «ожидается».
     pub async fn unskip(&self, project_id: Uuid, plan_id: Uuid, date: NaiveDate) -> AppResult<()> {
-        self.load(project_id, plan_id).await?;
+        let plan = self.load(project_id, plan_id).await?;
+        if self.unskip_loan(project_id, &plan, date).await? {
+            return Ok(());
+        }
         self.repo.remove_skip(project_id, plan_id, date).await
     }
 
@@ -284,19 +371,24 @@ impl PlanningService {
         self.deps.categories.titles(project_id, lang).await
     }
 
-    async fn load(&self, project_id: Uuid, id: Uuid) -> AppResult<Plan> {
+    pub(crate) async fn load(&self, project_id: Uuid, id: Uuid) -> AppResult<Plan> {
         self.repo.find(project_id, id).await?.ok_or_else(|| not_found(id))
     }
 
     /// Для кого — активный человек проекта; получатель, который у плана уже был (`before`), остаётся и после
     /// архивации, как в операциях.
-    async fn check_person(&self, project_id: Uuid, code: Option<&str>, before: Option<&str>) -> AppResult<()> {
+    pub(crate) async fn check_person(
+        &self,
+        project_id: Uuid,
+        code: Option<&str>,
+        before: Option<&str>,
+    ) -> AppResult<()> {
         let Some(code) = code.filter(|c| Some(*c) != before) else { return Ok(()) };
         let people = self.deps.people.all(project_id, Lang::default()).await?;
         ensure_ref(people.iter().any(|p| p.code == code && !p.archived), "for_person_code", code)
     }
 
-    async fn check_refs(&self, project_id: Uuid, plan: &Plan) -> AppResult<()> {
+    pub(crate) async fn check_refs(&self, project_id: Uuid, plan: &Plan) -> AppResult<()> {
         ensure_ref(
             self.deps.accounts.exists(project_id, &plan.account_code).await?,
             "account_code",
@@ -316,6 +408,6 @@ impl PlanningService {
     }
 }
 
-fn not_found(id: Uuid) -> AppError {
+pub(crate) fn not_found(id: Uuid) -> AppError {
     AppError::NotFound(format!("План {id} не найден"))
 }

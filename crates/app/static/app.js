@@ -194,6 +194,46 @@
       input.addEventListener('input', sync); sync();
     });
   }
+  // Форма кредита: «10 × 1 250 = 12 500, последний платёж …» — считается, пока вводят.
+  function monthLater(iso, n) {
+    var p = String(iso).split('-').map(Number), m = p[1] - 1 + n;
+    if (p.length !== 3 || !p[0] || isNaN(m)) return null;
+    var last = new Date(p[0], m + 1, 0);
+    return new Date(last.getFullYear(), last.getMonth(), Math.min(p[2], last.getDate()));
+  }
+  function dayText(d) {
+    if (!d || isNaN(d)) return '—';
+    var two = function (x) { return (x < 10 ? '0' : '') + x; };
+    if (lang === 'en') return d.getDate() + ' ' + d.toLocaleString('en-US', { month: 'short' }) + ' ' + d.getFullYear();
+    return [two(d.getDate()), two(d.getMonth() + 1), d.getFullYear()].join(lang === 'th' ? '/' : '.');
+  }
+  function bindLoanForms(scope) {
+    $$('form[data-loan-form]', scope).forEach(function (form) {
+      var out = $('[data-loan-total]', form);
+      if (!out || form.dataset.bound) return;
+      form.dataset.bound = '1';
+      var fill = function (text, values) { return text.replace(/\{(\w+)\}/g, function (_, k) { return values[k]; }); };
+      var value = function (name) { var i = $('[name=' + name + ']', form); return i ? i.value : ''; };
+      var sync = function () {
+        var a = evalAmount(value('amount')), n = parseInt(value('count'), 10), text = out.dataset.empty;
+        var rows = $$('[name=row_amount]', form);
+        if (rows.length) {
+          var sum = 0, count = 0, last = '';
+          rows.forEach(function (r, i) {
+            var v = evalAmount(r.value), on = $$('[name=row_on]', form)[i].value;
+            if (!(v > 0)) return;
+            sum += v; count += 1;
+            if (on > last) last = on;
+          });
+          if (count) text = fill(out.dataset.rows, { sum: money(sum), n: count, date: dayText(monthLater(last, 0)) });
+        } else if (a > 0 && n > 0 && n <= 600) {
+          text = fill(out.dataset.full, { n: n, a: money(a), sum: money(a * n), date: dayText(monthLater(value('first_on'), n - 1)) });
+        } else if (a > 0) text = fill(out.dataset.monthly, { a: money(a) });
+        out.textContent = text; out.hidden = false;
+      };
+      form.addEventListener('input', sync); sync();
+    });
+  }
   // Флажок-группа ([data-check-all] — селектор флажков группы, «Все справочники»): отмечает всю группу и сам
   // отмечен, только когда отмечены все. Без JS сервер понимает его как «все права группы».
   function bindCheckAll(scope) {
@@ -638,7 +678,7 @@
       sync();
     });
   }
-  function bindPage(scope) { bindFilters(scope || doc); bindKindToggles(scope || doc); bindTxForms(scope || doc); bindReconcile(scope || doc); bindCheckAll(scope || doc); bindRateForms(scope || doc); }
+  function bindPage(scope) { bindFilters(scope || doc); bindKindToggles(scope || doc); bindTxForms(scope || doc); bindReconcile(scope || doc); bindLoanForms(scope || doc); bindCheckAll(scope || doc); bindRateForms(scope || doc); }
   bindPage(doc);
 
   /* ---------------------------------------------------------------- быстрый расход (раздел 10) */

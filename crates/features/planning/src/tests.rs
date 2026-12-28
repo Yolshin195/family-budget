@@ -15,9 +15,11 @@ use crate::adapters::memory::InMemoryPlanRepository;
 use crate::adapters::postgres::PostgresPlanRepository;
 use crate::domain::Due;
 use crate::dto::PlanInput;
+use crate::loan::LoanKind;
+use crate::loans::{LoanInput, LoanView};
 use crate::ports::{
-    AccountsLookup, CategoriesLookup, Deps, PaidRef, PaymentsLookup, PeopleLookup, PersonInfo, PlanRepository,
-    RatesLookup,
+    AccountsLookup, CategoriesLookup, Deps, NewPayment, PaidRef, PaymentsLookup, PaymentsWriter, PeopleLookup,
+    PersonInfo, PlanRepository, RatesLookup,
 };
 use crate::service::PlanningService;
 
@@ -30,6 +32,28 @@ struct FakeCategories;
 impl PaymentsLookup for Arc<FakePayments> {
     async fn paid(&self, _p: Uuid, from: NaiveDate, to: NaiveDate) -> AppResult<Vec<PaidRef>> {
         Ok(self.0.lock().unwrap().iter().filter(|x| x.plan_date >= from && x.plan_date <= to).cloned().collect())
+    }
+}
+
+#[async_trait::async_trait]
+impl PaymentsWriter for Arc<FakePayments> {
+    async fn pay(&self, _p: Uuid, _u: Uuid, x: NewPayment) -> AppResult<()> {
+        self.add(x.plan_id, x.plan_date, x.amount);
+        Ok(())
+    }
+}
+
+impl FakePayments {
+    /// Оплата вхождения в день его срока.
+    fn add(&self, plan_id: Uuid, plan_date: NaiveDate, amount: Decimal) {
+        self.0.lock().unwrap().push(PaidRef {
+            plan_id,
+            plan_date,
+            transaction_id: Uuid::new_v4(),
+            amount,
+            currency: "THB".into(),
+            paid_on: plan_date,
+        });
     }
 }
 
@@ -104,6 +128,7 @@ fn setup_on(repo: Arc<dyn PlanRepository>) -> (PlanningService, Arc<FakePayments
         repo,
         Deps {
             payments: Arc::new(payments.clone()),
+            writer: Arc::new(payments.clone()),
             accounts: Arc::new(FakeAccounts),
             categories: Arc::new(FakeCategories),
             rates: Arc::new(FakeRates),
@@ -467,4 +492,324 @@ async fn rule_change_edge_cases() {
         .await
         .unwrap_err();
     assert!(matches!(err, AppError::Validation(m) if m.starts_with("start_on")));
+}
+
+// ---------------------------------------------------------------- кредиты
+
+fn n(v: i64) -> Decimal {
+    Decimal::from(v)
+}
+
+/// Телефон: 1000 в месяц 15-го числа, с 15.09.2026, шесть платежей.
+fn phone() -> LoanInput {
+    LoanInput {
+        kind: LoanKind::Equal,
+        name: "Телефон".into(),
+        name_lang: Lang::Ru,
+        name_ru: None,
+        name_en: None,
+        name_th: None,
+        account_code: "card".into(),
+        category_code: "rent".into(),
+        for_person_code: Some("anna".into()),
+        amount: n(1000),
+        first_on: d(9, 15),
+        count: Some(6),
+        rows: vec![],
+        debt: None,
+        debt_on: None,
+    }
+}
+
+fn open_of(v: &LoanView) -> Vec<(String, Decimal)> {
+    v.open().map(|o| (o.date.to_string(), o.plan.amount)).collect()
+}
+
+/// Платежи кредита — обычные вхождения: календарь и «Оплатил» видят их без отдельного кода.
+#[tokio::test]
+async fn loan_is_a_plan_with_a_card() {
+    for (repo, storage, db) in repos("loan_card").await {
+        eprintln!("хранилище: {repo}");
+        let (svc, payments, _) = setup_on(storage);
+        let (p, u, today) = (Uuid::new_v4(), Uuid::new_v4(), d(10, 9));
+        let id = svc.create_loan(p, u, phone()).await.unwrap();
+        payments.add(id, d(9, 15), n(1000));
+        let v = svc.loan(p, id, today).await.unwrap();
+        assert_eq!((v.left(), v.open().count(), v.paid().count(), v.total()), (n(5000), 5, 1, 6));
+        assert_eq!((v.next().unwrap().date, v.last_on()), (d(10, 15), NaiveDate::from_ymd_opt(2027, 2, 15)));
+        assert_eq!(v.plan.for_person_code.as_deref(), Some("ANNA"));
+        assert_eq!(v.paid_sums(), vec![("THB".to_string(), n(1000))]);
+        let cal = svc.occurrences(p, d(9, 1), d(12, 31), today).await.unwrap();
+        assert_eq!(
+            cal.iter().map(|o| o.status.as_str()).collect::<Vec<_>>(),
+            ["PAID", "EXPECTED", "EXPECTED", "EXPECTED"]
+        );
+
+        // Поправили ноябрь: только он, и в календаре тоже.
+        svc.set_loan_amount(p, id, d(11, 15), n(700), today).await.unwrap();
+        assert_eq!(svc.occurrence(p, id, d(11, 15), today).await.unwrap().plan.amount, n(700));
+        assert_eq!(svc.loan(p, id, today).await.unwrap().left(), n(4700));
+        assert!(svc.set_loan_amount(p, id, d(9, 15), n(1), today).await.is_err(), "оплаченный не меняется");
+        assert!(svc.set_loan_amount(p, id, d(11, 15), n(0), today).await.is_err());
+
+        // Правка без изменений ничего не трогает; новое название и человек — тоже не расписание.
+        let same = svc.loan(p, id, today).await.unwrap().input(today);
+        svc.update_loan(
+            p,
+            id,
+            LoanInput { name: "Телефон 2".into(), for_person_code: Some("all".into()), ..same },
+            today,
+        )
+        .await
+        .unwrap();
+        let v = svc.loan(p, id, today).await.unwrap();
+        assert_eq!((v.plan.name.as_str(), v.plan.for_person_code.clone(), v.left()), ("Телефон 2", None, n(4700)));
+
+        // Чужой проект кредит не видит и не меняет.
+        let other = Uuid::new_v4();
+        assert!(svc.loans(other, today).await.unwrap().is_empty());
+        assert!(matches!(svc.loan(other, id, today).await.unwrap_err(), AppError::NotFound(_)));
+        assert!(matches!(svc.reopen_loan(other, id).await.unwrap_err(), AppError::NotFound(_)));
+        assert!(matches!(svc.set_loan_debt(other, id, None, today).await.unwrap_err(), AppError::NotFound(_)));
+
+        // Обычная форма плана и API не ломают расписание кредита; сумму и название менять можно.
+        let plan = svc.get(p, id).await.unwrap();
+        let input = |end_on, active| PlanInput {
+            name: "Телефон".into(),
+            category_code: Some("rent".into()),
+            start_on: plan.start_on,
+            end_on,
+            active,
+            ..rent()
+        };
+        assert!(svc.update(p, id, input(None, true)).await.is_err(), "срок");
+        assert!(svc.update(p, id, input(plan.end_on, false)).await.is_err(), "пауза");
+        svc.update(p, id, input(plan.end_on, true)).await.unwrap();
+
+        svc.purge_project(p).await.unwrap();
+        assert!(svc.loans(p, today).await.unwrap().is_empty());
+        if let Some(db) = db {
+            db.close().await;
+        }
+    }
+}
+
+/// «Пропустить» переносит платёж в конец срока, «Вернуть» убирает его оттуда — из любого места, где пропускали.
+#[tokio::test]
+async fn skipped_loan_payment_moves_to_the_end() {
+    for (repo, storage, db) in repos("loan_skip").await {
+        eprintln!("хранилище: {repo}");
+        let (svc, payments, _) = setup_on(storage);
+        let (p, u, today) = (Uuid::new_v4(), Uuid::new_v4(), d(9, 9));
+        let id = svc.create_loan(p, u, LoanInput { count: Some(2), ..phone() }).await.unwrap();
+        svc.set_loan_amount(p, id, d(9, 15), n(400), today).await.unwrap();
+        assert_eq!(svc.skip(p, u, id, d(9, 15)).await.unwrap(), Some(d(11, 15)));
+        assert_eq!(svc.skip(p, u, id, d(9, 15)).await.unwrap(), None, "второй раз — ничего");
+        let v = svc.loan(p, id, today).await.unwrap();
+        assert_eq!(open_of(&v), [("2026-10-15".to_string(), n(1000)), ("2026-11-15".to_string(), n(400))]);
+        assert_eq!((v.left(), v.total()), (n(1400), 2), "долг от пропуска не уменьшился");
+
+        assert_eq!(svc.skip(p, u, id, d(10, 15)).await.unwrap(), Some(d(12, 15)));
+        svc.unskip(p, id, d(9, 15)).await.unwrap();
+        let v = svc.loan(p, id, today).await.unwrap();
+        assert_eq!(open_of(&v), [("2026-09-15".to_string(), n(400)), ("2026-11-15".to_string(), n(1000))]);
+        svc.unskip(p, id, d(10, 15)).await.unwrap();
+        let v = svc.loan(p, id, today).await.unwrap();
+        assert_eq!(open_of(&v), [("2026-09-15".to_string(), n(400)), ("2026-10-15".to_string(), n(1000))]);
+
+        // Перенесённый платёж уже оплачен — вернуть нельзя, пока его не отменят.
+        svc.skip(p, u, id, d(9, 15)).await.unwrap();
+        payments.add(id, d(11, 15), n(400));
+        assert!(matches!(svc.unskip(p, id, d(9, 15)).await.unwrap_err(), AppError::Conflict(_)));
+
+        // У карты срока нет: пропуск обычный.
+        let card = LoanInput { kind: LoanKind::Card, count: None, ..phone() };
+        let card = svc.create_loan(p, u, card).await.unwrap();
+        assert_eq!(svc.skip(p, u, card, d(9, 15)).await.unwrap(), None);
+        svc.unskip(p, card, d(9, 15)).await.unwrap();
+        assert_eq!(svc.loan(p, card, today).await.unwrap().next().unwrap().date, d(9, 15));
+        if let Some(db) = db {
+            db.close().await;
+        }
+    }
+}
+
+/// Сменили число платежа: оплаченное остаётся, кредит один, в корзину и обратно уходит целиком.
+#[tokio::test]
+async fn loan_survives_a_new_payment_day() {
+    for (repo, storage, db) in repos("loan_day").await {
+        eprintln!("хранилище: {repo}");
+        let (svc, payments, _) = setup_on(storage);
+        let (p, u, today) = (Uuid::new_v4(), Uuid::new_v4(), d(10, 9));
+        let id = svc.create_loan(p, u, phone()).await.unwrap();
+        payments.add(id, d(9, 15), n(1000));
+        svc.skip(p, u, id, d(10, 15)).await.unwrap();
+        let now = svc.loan(p, id, today).await.unwrap().input(today);
+        assert_eq!((now.first_on, now.count), (d(11, 15), Some(5)));
+        let early = LoanInput { first_on: d(10, 3), ..now.clone() };
+        assert!(svc.update_loan(p, id, early, today).await.is_err(), "раньше уже решённого");
+        svc.update_loan(p, id, LoanInput { first_on: d(11, 3), ..now }, today).await.unwrap();
+        let v = svc.loan(p, id, today).await.unwrap();
+        assert_ne!(v.plan.id, id, "правило дат — у нового плана серии");
+        assert_eq!((v.next().unwrap().date, v.open().count(), v.paid().count()), (d(11, 3), 5, 1));
+        assert_eq!(v.payments.len(), 7, "ни одного лишнего платежа: {:?}", v.payments);
+        // Пропуск из прежнего срока возвращается, но нового конца не меняет.
+        svc.unskip(p, id, d(10, 15)).await.unwrap();
+        let v = svc.loan(p, id, today).await.unwrap();
+        assert_eq!((v.open().count(), v.input(today).count), (6, Some(5)), "срок в форме — нового расписания");
+        svc.update_loan(p, id, LoanInput { name: "Т".into(), ..v.input(today) }, today).await.unwrap();
+        assert_eq!(svc.loan(p, id, today).await.unwrap().open().count(), 6);
+        // Пропустили снова — переезжает уже в конец нового расписания; и обратно.
+        assert_eq!(svc.skip(p, u, id, d(10, 15)).await.unwrap(), NaiveDate::from_ymd_opt(2027, 4, 3));
+        svc.unskip(p, id, d(10, 15)).await.unwrap();
+        assert_eq!(svc.loan(p, id, today).await.unwrap().last_on(), NaiveDate::from_ymd_opt(2027, 3, 3));
+        svc.skip(p, u, id, d(10, 15)).await.unwrap();
+
+        let plan = v.plan.id;
+        svc.delete(p, u, plan).await.unwrap();
+        assert!(svc.loans(p, today).await.unwrap().is_empty() && svc.list(p).await.unwrap().is_empty());
+        let trash = svc.trashed(p).await.unwrap();
+        assert_eq!(trash.iter().map(|t| (t.plan.id, t.loan)).collect::<Vec<_>>(), [(plan, true)], "одной строкой");
+        svc.restore(p, plan).await.unwrap();
+        let v = svc.loan(p, id, today).await.unwrap();
+        assert_eq!((v.open().count(), v.paid().count(), svc.list(p).await.unwrap().len()), (6, 1, 2));
+        if let Some(db) = db {
+            db.close().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn loan_by_month_and_debt() {
+    for (repo, storage, db) in repos("loan_month").await {
+        eprintln!("хранилище: {repo}");
+        let (svc, _, _) = setup_on(storage);
+        let (p, u, today) = (Uuid::new_v4(), Uuid::new_v4(), d(9, 9));
+        let by_month = |rows: Vec<(NaiveDate, Decimal)>| LoanInput { kind: LoanKind::ByMonth, rows, ..phone() };
+        for bad in [vec![], vec![(d(9, 25), n(1)), (d(10, 20), n(1))], vec![(d(9, 25), n(0))]] {
+            let e = svc.create_loan(p, u, by_month(bad)).await.unwrap_err();
+            assert!(matches!(&e, AppError::Invalid(x) if x.field == "rows"), "{e:?}");
+        }
+        assert!(svc.list(p).await.unwrap().is_empty(), "после ошибки плана не остаётся");
+        let rows = vec![(d(12, 25), n(100)), (d(9, 25), n(300)), (d(10, 25), n(200))];
+        let id = svc.create_loan(p, u, by_month(rows)).await.unwrap();
+        let v = svc.loan(p, id, today).await.unwrap();
+        assert_eq!((v.left(), v.open().count(), v.last_on()), (n(600), 3, Some(d(12, 25))));
+        assert!(svc.occurrences(p, d(11, 1), d(11, 30), today).await.unwrap().is_empty(), "в ноябре платежа нет");
+        assert_eq!(svc.occurrence_kind(p, id, d(11, 25)).await.unwrap(), None, "и оплатить его нельзя");
+        assert!(svc.due(p, today).await.unwrap().contains_key(&id));
+        // Дописали месяц и убрали другой.
+        let rows = vec![(d(9, 25), n(300)), (d(11, 25), n(50)), (d(12, 25), n(100))];
+        svc.update_loan(p, id, by_month(rows.clone()), today).await.unwrap();
+        let v = svc.loan(p, id, today).await.unwrap();
+        assert_eq!(v.input(today).rows, rows);
+        assert_eq!(v.plan.id, id, "число месяца то же — план тот же");
+
+        // Долг из выписки — только у карты и ипотеки, дата меняется вместе с суммой.
+        assert!(svc.set_loan_debt(p, id, Some(n(1)), today).await.is_err());
+        let home = LoanInput { kind: LoanKind::Mortgage, debt: Some(n(900)), debt_on: Some(d(9, 1)), ..phone() };
+        let home = svc.create_loan(p, u, home).await.unwrap();
+        let debt = |v: LoanView| (v.loan.debt, v.loan.debt_on);
+        let v = svc.loan(p, home, today).await.unwrap();
+        svc.update_loan(p, home, v.input(today), today).await.unwrap();
+        assert_eq!(debt(svc.loan(p, home, today).await.unwrap()), (Some(n(900)), Some(d(9, 1))), "долг не меняли");
+        svc.update_loan(p, home, LoanInput { debt: Some(n(800)), ..v.input(today) }, today).await.unwrap();
+        assert_eq!(debt(svc.loan(p, home, today).await.unwrap()), (Some(n(800)), Some(today)));
+        svc.set_loan_debt(p, home, Some(n(700)), d(9, 5)).await.unwrap();
+        assert_eq!(debt(svc.loan(p, home, today).await.unwrap()), (Some(n(700)), Some(d(9, 5))));
+        if let Some(db) = db {
+            db.close().await;
+        }
+    }
+}
+
+/// Закрыли раньше срока: последняя сумма записана оплатой, будущее ушло из календаря; открыли — вернулось.
+#[tokio::test]
+async fn loan_closes_and_reopens() {
+    for (repo, storage, db) in repos("loan_close").await {
+        eprintln!("хранилище: {repo}");
+        let (svc, _, _) = setup_on(storage);
+        let (p, u, today) = (Uuid::new_v4(), Uuid::new_v4(), d(10, 9));
+        let id = svc.create_loan(p, u, LoanInput { first_on: d(10, 15), count: Some(3), ..phone() }).await.unwrap();
+        assert!(svc.close_loan(p, u, id, d(10, 10), None, today).await.is_err(), "дата в будущем");
+        svc.close_loan(p, u, id, today, Some(n(2500)), today).await.unwrap();
+        let v = svc.loan(p, id, today).await.unwrap();
+        assert_eq!((v.closed(), v.open().count(), v.paid_sums()), (true, 0, vec![("THB".to_string(), n(2500))]));
+        assert_eq!(svc.occurrences(p, d(10, 1), d(12, 31), today).await.unwrap().len(), 1, "осталась одна оплата");
+        for e in [
+            svc.close_loan(p, u, id, today, None, today).await.unwrap_err(),
+            svc.update_loan(p, id, v.input(today), today).await.unwrap_err(),
+        ] {
+            assert!(matches!(e, AppError::Conflict(_)), "закрытый не меняется: {e:?}");
+        }
+        svc.reopen_loan(p, id).await.unwrap();
+        let v = svc.loan(p, id, today).await.unwrap();
+        assert_eq!((v.closed(), v.open().count()), (false, 2));
+
+        // Все платежи внесены: правка без нового срока их не добавляет, с новым — продолжает.
+        for o in v.open() {
+            svc.deps
+                .writer
+                .pay(
+                    p,
+                    u,
+                    NewPayment {
+                        plan_id: o.plan.id,
+                        plan_date: o.date,
+                        account_code: "CARD".into(),
+                        category_code: "RENT".into(),
+                        for_person_code: None,
+                        amount: o.plan.amount,
+                        paid_on: o.date,
+                        description: String::new(),
+                        description_lang: Lang::Ru,
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        let v = svc.loan(p, id, today).await.unwrap();
+        assert!(v.next().is_none());
+        svc.update_loan(p, id, v.input(today), today).await.unwrap();
+        assert!(svc.loan(p, id, today).await.unwrap().next().is_none());
+        svc.update_loan(p, id, LoanInput { count: Some(2), ..v.input(today) }, today).await.unwrap();
+        let v = svc.loan(p, id, today).await.unwrap();
+        assert_eq!((v.next().unwrap().date, v.open().count()), (NaiveDate::from_ymd_opt(2027, 1, 15).unwrap(), 2));
+        if let Some(db) = db {
+            db.close().await;
+        }
+    }
+}
+
+/// Срок не известен: будущие месяцы видны, остаток не считается; вписали — посчитался.
+#[tokio::test]
+async fn loan_without_a_term() {
+    let (svc, _) = setup();
+    let (p, u, today) = (Uuid::new_v4(), Uuid::new_v4(), d(9, 9));
+    let id = svc.create_loan(p, u, LoanInput { count: None, ..phone() }).await.unwrap();
+    let v = svc.loan(p, id, today).await.unwrap();
+    assert!(v.endless() && v.open().count() >= 6 && v.input(today).count.is_none());
+    for bad in [0, 601] {
+        let e = svc.update_loan(p, id, LoanInput { count: Some(bad), ..v.input(today) }, today).await.unwrap_err();
+        assert!(matches!(&e, AppError::Invalid(x) if x.field == "count"), "{e:?}");
+    }
+    svc.update_loan(p, id, LoanInput { count: Some(3), ..v.input(today) }, today).await.unwrap();
+    let v = svc.loan(p, id, today).await.unwrap();
+    assert_eq!((v.left(), v.last_on()), (n(3000), Some(d(11, 15))));
+}
+
+/// Ключи словаря, которые берутся не из шаблонов (`tr`, ошибки), тоже переведены.
+#[test]
+fn loan_texts_are_translated() {
+    for src in [
+        include_str!("loans.rs"),
+        include_str!("service.rs"),
+        include_str!("adapters/loans_web.rs"),
+        include_str!("adapters/web.rs"),
+    ] {
+        for part in src.split('"').filter(|x| x.starts_with("loan.") || x.starts_with("err.loan")) {
+            assert!(crate::i18n::dict(part).is_some(), "нет перевода: {part}");
+        }
+    }
+    assert!(LoanKind::ALL.iter().all(|k| crate::i18n::dict(k.as_str()).is_some()));
 }

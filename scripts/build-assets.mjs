@@ -27,7 +27,7 @@ const icons = [
   'wallet', 'panel-left', 'chevrons-up-down', 'users', 'plus', 'languages', 'log-out', 'eye', 'ellipsis', 'x', 'search',
   'cloud-off', 'split', 'circle-alert', 'triangle-alert', 'shield-alert', 'shield-check', 'shield', 'settings', 'key-round',
   'external-link', 'monitor-smartphone', 'circle-check', 'archive', 'trash-2', 'pencil', 'coins', 'wallet-cards', 'folder-tree',
-  'trending-up', 'gauge', 'chart-pie', 'receipt-text', 'calendar-days', 'calendar-check', 'list-checks', 'chevron-left',
+  'trending-up', 'gauge', 'chart-pie', 'receipt-text', 'calendar-days', 'calendar-check', 'list-checks', 'landmark', 'chevron-left',
   'chevron-right', 'chevron-down', 'check', 'skip-forward', 'undo-2', 'arrow-right', 'search-x', 'zap',
   'arrow-right-left', 'scale', 'qr-code', 'link', 'share-2', 'user-plus',
   'sparkles', 'mic', 'camera', 'message-circle', 'image', 'lock', 'map-pin', 'tag',

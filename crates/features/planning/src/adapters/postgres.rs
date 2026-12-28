@@ -9,6 +9,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::domain::{Name, Plan, Recurrence, TrashedPlan};
+use crate::loan::{Change, Loan, LoanKind, SkipChange};
 use crate::ports::PlanRepository;
 
 macro_rules! columns {
@@ -91,6 +92,27 @@ impl TryFrom<Row> for Plan {
             effective_from: r.effective_from,
             for_person_code: r.for_person_code,
         })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct LoanRow {
+    id: Uuid,
+    project_id: Uuid,
+    loan_kind: String,
+    debt: Option<Decimal>,
+    debt_on: Option<NaiveDate>,
+    closed_on: Option<NaiveDate>,
+}
+
+impl TryFrom<LoanRow> for Loan {
+    type Error = AppError;
+
+    fn try_from(r: LoanRow) -> Result<Self, AppError> {
+        let kind = LoanKind::parse(&r.loan_kind).ok_or_else(|| {
+            AppError::Internal(anyhow::anyhow!("fb_loans.loan_kind: неизвестное значение '{}'", r.loan_kind))
+        })?;
+        Ok(Loan { id: r.id, project_id: r.project_id, kind, debt: r.debt, debt_on: r.debt_on, closed_on: r.closed_on })
     }
 }
 
@@ -203,25 +225,26 @@ impl PlanRepository for PostgresPlanRepository {
         rows.into_iter().map(Plan::try_from).collect()
     }
 
-    async fn trash(&self, project_id: Uuid, id: Uuid, by: Uuid) -> AppResult<bool> {
+    async fn trash(&self, project_id: Uuid, ids: &[Uuid], by: Uuid) -> AppResult<bool> {
         let res = sqlx::query(
-            "UPDATE fb_plans SET deleted_at=now(), deleted_by=$3 WHERE project_id=$1 AND id=$2 AND deleted_at IS NULL",
+            "UPDATE fb_plans SET deleted_at=now(), deleted_by=$3 \
+             WHERE project_id=$1 AND id = ANY($2) AND deleted_at IS NULL",
         )
         .bind(project_id)
-        .bind(id)
+        .bind(ids)
         .bind(by)
         .execute(&self.pool)
         .await?;
         Ok(res.rows_affected() > 0)
     }
 
-    async fn restore(&self, project_id: Uuid, id: Uuid) -> AppResult<bool> {
+    async fn restore(&self, project_id: Uuid, ids: &[Uuid]) -> AppResult<bool> {
         let res = sqlx::query(
             "UPDATE fb_plans SET deleted_at=NULL, deleted_by=NULL \
-             WHERE project_id=$1 AND id=$2 AND deleted_at IS NOT NULL",
+             WHERE project_id=$1 AND id = ANY($2) AND deleted_at IS NOT NULL",
         )
         .bind(project_id)
-        .bind(id)
+        .bind(ids)
         .execute(&self.pool)
         .await?;
         Ok(res.rows_affected() > 0)
@@ -262,6 +285,103 @@ impl PlanRepository for PostgresPlanRepository {
             .await?)
     }
 
+    async fn loans(&self, project_id: Uuid) -> AppResult<Vec<Loan>> {
+        let rows: Vec<LoanRow> = sqlx::query_as(
+            "SELECT id, project_id, loan_kind, debt, debt_on, closed_on FROM fb_loans WHERE project_id=$1 ORDER BY created_at, id",
+        )
+        .bind(project_id)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(Loan::try_from).collect()
+    }
+
+    async fn amounts(&self, project_id: Uuid) -> AppResult<Vec<(Uuid, NaiveDate, Decimal)>> {
+        Ok(sqlx::query_as("SELECT plan_id, plan_date, amount FROM fb_plan_amounts WHERE project_id=$1")
+            .bind(project_id)
+            .fetch_all(&self.pool)
+            .await?)
+    }
+
+    async fn moves(&self, project_id: Uuid) -> AppResult<Vec<(Uuid, NaiveDate, NaiveDate)>> {
+        Ok(sqlx::query_as(
+            "SELECT plan_id, plan_date, moved_to FROM fb_plan_skips WHERE project_id=$1 AND moved_to IS NOT NULL",
+        )
+        .bind(project_id)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    async fn apply(&self, project_id: Uuid, change: &Change) -> AppResult<()> {
+        let mut tx = self.pool.begin().await?;
+        for p in &change.update {
+            update(&mut *tx, p).await?;
+        }
+        for p in &change.insert {
+            insert(&mut *tx, p).await?;
+        }
+        if let Some(l) = &change.loan {
+            sqlx::query(
+                "INSERT INTO fb_loans (id, project_id, loan_kind, debt, debt_on, closed_on) VALUES ($1,$2,$3,$4,$5,$6) \
+                 ON CONFLICT (id) DO UPDATE SET debt=$4, debt_on=$5, closed_on=$6 WHERE fb_loans.project_id=$2",
+            )
+            .bind(l.id)
+            .bind(project_id)
+            .bind(l.kind.as_str())
+            .bind(l.debt)
+            .bind(l.debt_on)
+            .bind(l.closed_on)
+            .execute(&mut *tx)
+            .await?;
+        }
+        for (plan, amounts) in &change.amounts {
+            sqlx::query("DELETE FROM fb_plan_amounts WHERE project_id=$1 AND plan_id=$2")
+                .bind(project_id)
+                .bind(plan)
+                .execute(&mut *tx)
+                .await?;
+            let (dates, sums): (Vec<NaiveDate>, Vec<Decimal>) = amounts.iter().map(|(d, a)| (*d, *a)).unzip();
+            sqlx::query(
+                "INSERT INTO fb_plan_amounts (plan_id, project_id, plan_date, amount) \
+                 SELECT $1, $2, x.d, x.a FROM UNNEST($3::date[], $4::numeric[]) AS x(d, a)",
+            )
+            .bind(plan)
+            .bind(project_id)
+            .bind(dates)
+            .bind(sums)
+            .execute(&mut *tx)
+            .await?;
+        }
+        for s in &change.skips {
+            let q = match s {
+                SkipChange::Add { plan, date, by, moved_to } => sqlx::query(
+                    "INSERT INTO fb_plan_skips (project_id, plan_id, plan_date, skipped_by, moved_to) \
+                     VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
+                )
+                .bind(project_id)
+                .bind(plan)
+                .bind(date)
+                .bind(by)
+                .bind(moved_to),
+                SkipChange::Remove { plan, date } => {
+                    sqlx::query("DELETE FROM fb_plan_skips WHERE project_id=$1 AND plan_id=$2 AND plan_date=$3")
+                        .bind(project_id)
+                        .bind(plan)
+                        .bind(date)
+                }
+                SkipChange::Move { plan, date, to } => sqlx::query(
+                    "UPDATE fb_plan_skips SET moved_to=$4 WHERE project_id=$1 AND plan_id=$2 AND plan_date=$3",
+                )
+                .bind(project_id)
+                .bind(plan)
+                .bind(date)
+                .bind(to),
+            };
+            q.execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     async fn skips(&self, project_id: Uuid, from: NaiveDate, to: NaiveDate) -> AppResult<Vec<(Uuid, NaiveDate)>> {
         Ok(sqlx::query_as(
             "SELECT plan_id, plan_date FROM fb_plan_skips WHERE project_id=$1 AND plan_date BETWEEN $2 AND $3",
@@ -297,6 +417,8 @@ impl PlanRepository for PostgresPlanRepository {
     async fn purge(&self, project_id: Uuid) -> AppResult<u64> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("DELETE FROM fb_plan_skips WHERE project_id = $1").bind(project_id).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM fb_plan_amounts WHERE project_id = $1").bind(project_id).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM fb_loans WHERE project_id = $1").bind(project_id).execute(&mut *tx).await?;
         let r = sqlx::query("DELETE FROM fb_plans WHERE project_id = $1").bind(project_id).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(r.rows_affected())

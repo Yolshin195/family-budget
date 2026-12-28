@@ -30,6 +30,10 @@ All expenses, income and transfers by month and day, filtered by account, type a
 
 Regular payments and income: rent, subscriptions, salary, transfers to savings. You add them once and then mark them as paid in one click. Guide: [Calendar: regular payments and income](@/guides/calendar/index.en.md).
 
+## Loans
+
+Instalment plans, credit cards and mortgages: how much is left, when the next payment is due and whose it is. Payments go into the Calendar by themselves. Guide: [Loans: instalments, cards and mortgages](@/guides/loans/index.en.md).
+
 ## Limits
 
 How much you're ready to spend on a category per week, month or year. The Overview and the expense window warn you when the money is running out. Guide: [Spending limits](@/guides/limits/index.en.md).

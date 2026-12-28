@@ -11,7 +11,8 @@ use chrono::{Datelike, Days, Months, NaiveDate};
 use kernel::error::AppError;
 use kernel::i18n::{Lang, month_name, weekdays};
 use kernel::web::{
-    Choice, Flash, PageCtx, PageError, PageResult, money_in, parse_money, render, see_other_flash, url_encode,
+    Choice, Flash, PageCtx, PageError, PageResult, money_in, parse_money, render, see_other, see_other_flash,
+    url_encode,
 };
 use rust_decimal::Decimal;
 use serde::Deserialize;
@@ -19,6 +20,7 @@ use uuid::Uuid;
 
 use crate::domain::Due;
 use crate::dto::{OccurrenceDto, PlanDto, PlanInput, TrashedPlanDto};
+use crate::loans::LoanView;
 use crate::ports::PersonInfo;
 use crate::service::PlanningService;
 
@@ -58,11 +60,11 @@ fn nested(page: PageCtx, plans: bool) -> PageCtx {
 }
 
 /// Строка словаря фичи (для тостов до привязки контекста к фиче).
-fn tr(page: &PageCtx, key: &str) -> String {
+pub(super) fn tr(page: &PageCtx, key: &str) -> String {
     kernel::i18n::t(page.lang, Some(crate::i18n::dict), key)
 }
 
-fn today() -> NaiveDate {
+pub(super) fn today() -> NaiveDate {
     chrono::Local::now().date_naive()
 }
 
@@ -77,7 +79,7 @@ fn month_start(s: &str) -> NaiveDate {
 
 /// Ссылка «Оплатил»: форма транзакции, заполненная из плана (у перевода — форма перевода; сумму
 /// зачисления при обмене валют вводят при оплате). `person` — для кого, если человек не в архиве.
-fn pay_href(o: &OccurrenceDto, person: Option<&str>, lang: Lang, back: &str) -> String {
+pub(super) fn pay_href(o: &OccurrenceDto, person: Option<&str>, lang: Lang, back: &str) -> String {
     let (desc, desc_lang) = o.plan.title_with_lang(lang);
     let target = match (&o.plan.to_account_code, &o.plan.category_code) {
         (Some(to), _) => format!("to_account={}", url_encode(to)),
@@ -142,9 +144,15 @@ struct AgendaDay {
 struct CalendarPage {
     page: PageCtx,
     month_title: String,
+    /// Адреса соседних месяцев и текущего — с тем же фильтром.
     prev: String,
     next: String,
     this_month: String,
+    chips: Vec<Chip>,
+    /// Выбран один человек.
+    filtered: bool,
+    /// Хвост адресов списка планов и новой операции с этим фильтром.
+    plans_query: String,
     weekdays: [&'static str; 7],
     weeks: Vec<Vec<DayCell>>,
     agenda: Vec<AgendaDay>,
@@ -161,6 +169,16 @@ struct CalendarPage {
 #[serde(default)]
 struct MonthQuery {
     month: String,
+    #[serde(rename = "for")]
+    for_person: String,
+}
+
+/// Адрес календаря: месяц и фильтр по человеку.
+fn calendar_href(month: &str, filter: &str) -> String {
+    match filter.trim() {
+        "" => format!("/planning?month={month}"),
+        f => format!("/planning?month={month}&for={}", url_encode(f)),
+    }
 }
 
 async fn calendar(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(q): Query<MonthQuery>) -> PageResult {
@@ -171,7 +189,20 @@ async fn calendar(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(q)
     let grid_from = first - Days::new(first.weekday().num_days_from_monday() as u64);
     let grid_to = last + Days::new(6 - last.weekday().num_days_from_monday() as u64);
     let t = today();
-    let occ = svc.occurrences(page.session.project_id, grid_from, grid_to, t).await?;
+    // Фильтр — как в списке планов: один человек без общих платежей; им считаются и итоги, и дни.
+    let people = svc.people(page.session.project_id, lang).await?;
+    let plans = svc.list(page.session.project_id).await?;
+    let named = has_people(&people, plans.iter());
+    let selected = selected_person(&people, &page, &q.for_person).filter(|_| named);
+    let filter = if selected.is_some() { q.for_person.trim() } else { "" };
+    let used = |code: &str| plans.iter().any(|p| p.for_person_code.as_deref() == Some(code));
+    let chips = if named {
+        person_chips(&people, &page, selected, used, |key| calendar_href(&ym(first), key))
+    } else {
+        Vec::new()
+    };
+    let mut occ = svc.occurrences(page.session.project_id, grid_from, grid_to, t).await?;
+    occ.retain(|o| selected.is_none_or(|s| o.plan.for_person_code.as_deref() == Some(s.code.as_str())));
     let fx = svc.to_base(page.session.project_id, &page.session.base_currency).await?;
     let mut missing = BTreeSet::new();
     // Итоги — в базовой валюте по курсу на дату вхождения, как в «Обзоре». Без курса сумма в итоги не
@@ -186,7 +217,7 @@ async fn calendar(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(q)
 
     let (mut to_pay, mut paid, mut income, mut overdue) = (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO, 0);
     let mut by_day: HashMap<NaiveDate, Vec<OccView>> = HashMap::new();
-    let back = format!("/planning?month={}", ym(first));
+    let back = calendar_href(&ym(first), filter);
     for o in &occ {
         let in_month = o.date >= first && o.date <= last;
         // Плановый перевод не расход и не доход: в сводке месяца только как просроченный.
@@ -247,9 +278,12 @@ async fn calendar(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(q)
     }
     render(&CalendarPage {
         month_title: format!("{} {}", month_name(lang, first.month()), first.year()),
-        prev: ym(first.checked_sub_months(Months::new(1)).unwrap_or(first)),
-        next: ym(first.checked_add_months(Months::new(1)).unwrap_or(first)),
-        this_month: ym(t),
+        prev: calendar_href(&ym(first.checked_sub_months(Months::new(1)).unwrap_or(first)), filter),
+        next: calendar_href(&ym(first.checked_add_months(Months::new(1)).unwrap_or(first)), filter),
+        this_month: calendar_href(&ym(t), filter),
+        filtered: selected.is_some(),
+        plans_query: plans_href(filter, false).strip_prefix("/planning/plans").unwrap_or_default().to_string(),
+        chips,
         weekdays: weekdays(lang),
         weeks,
         agenda,
@@ -284,7 +318,7 @@ struct BackQuery {
 }
 
 fn safe_back(back: &str) -> String {
-    if back.starts_with("/planning") { back.to_string() } else { "/planning".to_string() }
+    if back.starts_with("/planning") || back.starts_with("/loans") { back.to_string() } else { "/planning".to_string() }
 }
 
 async fn occurrence(
@@ -322,10 +356,14 @@ async fn skip(
     Form(q): Form<BackQuery>,
 ) -> PageResult {
     let s = page.session.scope();
-    svc.skip(s.project_id, s.user_id, plan, date).await?;
+    let moved = svc.skip(s.project_id, s.user_id, plan, date).await?;
     let back = safe_back(&q.back);
+    let text = match moved {
+        Some(to) => tr(&page, "moved_toast").replace("{date}", &page.date(&to)),
+        None => tr(&page, "skipped_toast"),
+    };
     let undo = format!("/planning/occurrence/{plan}/{date}/unskip?back={}", url_encode(&back));
-    Ok(see_other_flash(&page.config, &back, Flash::with_undo(tr(&page, "skipped_toast"), undo)))
+    Ok(see_other_flash(&page.config, &back, Flash::with_undo(text, undo)))
 }
 
 async fn unskip(
@@ -335,21 +373,26 @@ async fn unskip(
     Query(q): Query<BackQuery>,
     Form(f): Form<BackQuery>,
 ) -> PageResult {
-    svc.unskip(page.session.project_id, plan, date).await?;
+    let flash = match svc.unskip(page.session.project_id, plan, date).await {
+        Ok(()) => Flash::ok(tr(&page, "unskipped_toast")),
+        // Перенесённый в конец платёж уже оплачен или кредит закрыт.
+        Err(AppError::Conflict(m)) => Flash::error(m),
+        Err(e) => return Err(PageError(e)),
+    };
     let back = if f.back.is_empty() { safe_back(&q.back) } else { safe_back(&f.back) };
-    Ok(see_other_flash(&page.config, &back, Flash::ok(tr(&page, "unskipped_toast"))))
+    Ok(see_other_flash(&page.config, &back, flash))
 }
 
 // ---------------------------------------------------------------- планы
 
 /// Кто в выборе «Для кого»: код и подпись («Для себя» — запись того, кто смотрит).
-struct PersonChoice {
-    code: String,
-    label: String,
+pub(super) struct PersonChoice {
+    pub(super) code: String,
+    pub(super) label: String,
 }
 
 /// Люди для выбора: «Для себя» первым, затем остальные по имени; `keep` — код, который показывается и из архива.
-fn person_choices(people: &[PersonInfo], me: Uuid, me_label: &str, keep: &str) -> Vec<PersonChoice> {
+pub(super) fn person_choices(people: &[PersonInfo], me: Uuid, me_label: &str, keep: &str) -> Vec<PersonChoice> {
     let mut out: Vec<(bool, PersonChoice)> = people
         .iter()
         .filter(|p| !p.archived || p.code == keep)
@@ -364,12 +407,12 @@ fn person_choices(people: &[PersonInfo], me: Uuid, me_label: &str, keep: &str) -
 }
 
 /// «Для кого» показывается, когда есть из кого выбирать: людей больше одного или план уже чей-то.
-fn has_people<'a>(people: &[PersonInfo], mut plans: impl Iterator<Item = &'a PlanDto>) -> bool {
+pub(super) fn has_people<'a>(people: &[PersonInfo], mut plans: impl Iterator<Item = &'a PlanDto>) -> bool {
     people.iter().filter(|p| !p.archived).count() > 1 || plans.any(|p| p.for_person_code.is_some())
 }
 
 /// Чей план: имя или «Общий».
-fn person_name(people: &[PersonInfo], plan: &PlanDto, shared: &str) -> String {
+pub(super) fn person_name(people: &[PersonInfo], plan: &PlanDto, shared: &str) -> String {
     let Some(code) = &plan.for_person_code else { return shared.to_string() };
     people.iter().find(|p| p.code == *code).map_or_else(|| code.clone(), |p| p.title.clone())
 }
@@ -378,7 +421,7 @@ fn person_name(people: &[PersonInfo], plan: &PlanDto, shared: &str) -> String {
 const MINE: &str = "me";
 
 /// Кого выбрали в фильтре: `me` — того, кто смотрит, иначе код человека. `None` — «Все» (и незнакомый код).
-fn selected_person<'a>(people: &'a [PersonInfo], page: &PageCtx, filter: &str) -> Option<&'a PersonInfo> {
+pub(super) fn selected_person<'a>(people: &'a [PersonInfo], page: &PageCtx, filter: &str) -> Option<&'a PersonInfo> {
     match filter.trim() {
         "" => None,
         MINE => people.iter().find(|p| p.user_id == Some(page.session.user_id)),
@@ -399,10 +442,31 @@ fn plans_href(filter: &str, mark: bool) -> String {
 }
 
 /// Кнопка фильтра.
-struct Chip {
-    label: String,
-    href: String,
-    on: bool,
+pub(super) struct Chip {
+    pub(super) label: String,
+    pub(super) href: String,
+    pub(super) on: bool,
+}
+
+/// Фильтр по человеку: «Все», «Мои» и остальные по имени. Человек из архива остаётся, пока за ним что-то есть (`used`).
+pub(super) fn person_chips(
+    people: &[PersonInfo],
+    page: &PageCtx,
+    selected: Option<&PersonInfo>,
+    used: impl Fn(&str) -> bool,
+    href: impl Fn(&str) -> String,
+) -> Vec<Chip> {
+    let me = page.session.user_id;
+    let chip = |label: String, key: &str, on: bool| Chip { label, href: href(key), on };
+    let mut chips = vec![chip(tr(page, "filter_all"), "", selected.is_none())];
+    if let Some(mine) = people.iter().find(|x| x.user_id == Some(me)) {
+        chips.push(chip(tr(page, "filter_mine"), MINE, selected == Some(mine)));
+    }
+    let mut others: Vec<&PersonInfo> =
+        people.iter().filter(|x| x.user_id != Some(me) && (!x.archived || used(&x.code))).collect();
+    others.sort_by_key(|x| x.title.to_lowercase());
+    chips.extend(others.into_iter().map(|x| chip(x.title.clone(), &x.code, selected == Some(x))));
+    chips
 }
 
 /// Строка списка планов.
@@ -415,11 +479,15 @@ struct PlanRow {
     /// Ближайшая дата; у остановленного — пусто.
     due: String,
     overdue: bool,
+    /// Куда ведёт строка: правка плана или страница кредита.
+    href: String,
 }
 
 /// Группа списка: расходы, доходы или переводы.
 struct PlanGroup {
     title: String,
+    /// «Подробнее» — у кредитов.
+    more: String,
     rows: Vec<PlanRow>,
 }
 
@@ -462,37 +530,51 @@ async fn plans(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(q): Q
     let due = svc.due(p, today()).await?;
     let people = svc.people(p, page.lang).await?;
     let all = svc.list(p).await?;
+    let loans = svc.loans(p, today()).await?;
 
     let named = has_people(&people, all.iter());
     let selected = selected_person(&people, &page, &q.for_person).filter(|_| named);
     let filter = if selected.is_some() { q.for_person.trim() } else { "" };
-    let mut chips = Vec::new();
-    if named {
-        let mut chip =
-            |label: String, key: &str, on: bool| chips.push(Chip { label, href: plans_href(key, false), on });
-        let me = page.session.user_id;
-        chip(tr(&page, "filter_all"), "", selected.is_none());
-        if let Some(mine) = people.iter().find(|x| x.user_id == Some(me)) {
-            chip(tr(&page, "filter_mine"), MINE, selected == Some(mine));
-        }
-        // Человек из архива остаётся в фильтре, пока за ним есть планы.
-        let used = |x: &PersonInfo| all.iter().any(|p| p.for_person_code.as_deref() == Some(x.code.as_str()));
-        let mut others: Vec<&PersonInfo> =
-            people.iter().filter(|x| x.user_id != Some(me) && (!x.archived || used(x))).collect();
-        others.sort_by_key(|x| x.title.to_lowercase());
-        for x in others {
-            chip(x.title.clone(), &x.code, selected == Some(x));
-        }
-    }
+    let used = |code: &str| all.iter().any(|p| p.for_person_code.as_deref() == Some(code));
+    let chips =
+        if named { person_chips(&people, &page, selected, used, |key| plans_href(key, false)) } else { Vec::new() };
 
     let shared = tr(&page, "shared");
-    let total = all.len();
+    let hit = |x: &PlanDto| selected.is_none_or(|s| x.for_person_code.as_deref() == Some(s.code.as_str()));
     let mut groups: Vec<PlanGroup> = Vec::new();
-    let mut count = 0;
-    let rows: Vec<PlanDto> = all
+    // Кредиты — сверху, одной строкой каждый; закрытых и выплаченных среди планов нет.
+    let ids: BTreeSet<Uuid> = loans.iter().map(|v| v.loan.id).collect();
+    let current: Vec<&LoanView> = loans.iter().filter(|v| v.next().is_some()).collect();
+    let total = current.len() + all.iter().filter(|x| !ids.contains(&x.series_id)).count();
+    let rows: Vec<PlanRow> = current
         .into_iter()
-        .filter(|x| selected.is_none_or(|s| x.for_person_code.as_deref() == Some(s.code.as_str())))
+        .filter(|v| hit(&v.plan))
+        .filter_map(|v| {
+            let next = v.next()?;
+            let overdue = next.status == "OVERDUE";
+            let left = match v.endless() {
+                true => tr(&page, "loan.no_end"),
+                false => tr(&page, "loan.left_n").replace("{n}", &v.open().count().to_string()),
+            };
+            let person = if named { person_name(&people, &v.plan, &shared) } else { String::new() };
+            let date = page.date(&next.date);
+            Some(PlanRow {
+                note: [person, left].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "),
+                amount: money_in(page.lang, next.plan.amount),
+                currency: v.currency.clone(),
+                due: if overdue { tr(&page, "overdue_on").replace("{date}", &date) } else { date },
+                overdue,
+                href: format!("/loans/{}", v.loan.id),
+                p: v.plan.clone(),
+            })
+        })
         .collect();
+    let mut count = rows.len();
+    if !rows.is_empty() {
+        groups.push(PlanGroup { title: tr(&page, "loan.title"), more: "/loans".into(), rows });
+    }
+    let query = plans_href(filter, false).strip_prefix("/planning/plans").unwrap_or_default().to_string();
+    let rows: Vec<PlanDto> = all.iter().filter(|x| !ids.contains(&x.series_id) && hit(x)).cloned().collect();
     for (kind, title) in [("EXPENSE", "group_expense"), ("INCOME", "group_income"), ("TRANSFER", "group_transfer")] {
         let mut list: Vec<(bool, Option<NaiveDate>, PlanRow)> = Vec::new();
         for x in rows.iter().filter(|x| x.tx_kind == kind) {
@@ -514,6 +596,7 @@ async fn plans(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(q): Q
                 currency: currencies.get(&x.account_code).cloned().unwrap_or_default(),
                 due: text,
                 overdue,
+                href: format!("/planning/plans/{}/edit{query}", x.id),
                 p: x.clone(),
             };
             list.push((!x.active, date, row));
@@ -522,7 +605,11 @@ async fn plans(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(q): Q
         list.sort_by_key(|(stopped, date, row)| (*stopped, date.is_none(), *date, row.p.name.to_lowercase()));
         count += list.len();
         if !list.is_empty() {
-            groups.push(PlanGroup { title: tr(&page, title), rows: list.into_iter().map(|x| x.2).collect() });
+            groups.push(PlanGroup {
+                title: tr(&page, title),
+                more: String::new(),
+                rows: list.into_iter().map(|x| x.2).collect(),
+            });
         }
     }
 
@@ -540,7 +627,7 @@ async fn plans(State(svc): Svc, Extension(page): Extension<PageCtx>, Query(q): Q
         trash: svc.trashed(p).await?.len(),
         marking: q.mark == "1" && !choices.is_empty() && count > 0,
         people: choices,
-        query: list_href.strip_prefix("/planning/plans").unwrap_or_default().to_string(),
+        query,
         mark_href: plans_href(filter, true),
         list_href,
         page: nested(page, false),
@@ -623,7 +710,7 @@ impl PlanFormPage {
     }
 }
 
-fn opt(v: &str) -> Option<String> {
+pub(super) fn opt(v: &str) -> Option<String> {
     Some(v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
@@ -741,6 +828,10 @@ async fn edit_form(
     Query(q): Query<PlansQuery>,
 ) -> PageResult {
     let p = svc.get(page.session.project_id, id).await?;
+    // У платежа кредита своя форма: там срок, долг и суммы по месяцам.
+    if svc.loans(page.session.project_id, today()).await?.iter().any(|v| v.loan.id == p.series_id) {
+        return Ok(see_other(&format!("/loans/{}", p.series_id)));
+    }
     form_page(&svc, page, Some(id), PlanForm::from_dto(p), plans_href(&q.for_person, false), None).await
 }
 

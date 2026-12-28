@@ -465,6 +465,26 @@
   .plan-bulk { @apply flex flex-wrap items-center gap-2 border-b border-line bg-accent-soft px-5 py-3 text-sm; }
   .plan-bulk .input { @apply w-auto; }
 
+  /* кредиты */
+  .stats-loans { @apply sm:grid-cols-3 lg:grid-cols-3; }
+  .stats-loans > :last-child:nth-child(3) { @apply col-span-2 sm:col-span-1; }
+  .loans { @apply grid gap-3 lg:grid-cols-2; }
+  .loan { @apply flex flex-col gap-3 px-5 py-4; }
+  .loan-top { @apply flex flex-wrap items-center gap-x-2 gap-y-1; }
+  .loan-kind { @apply ml-auto text-xs text-subtle; }
+  .loan-two { @apply flex flex-wrap gap-x-7 gap-y-1; }
+  .loan-big { @apply text-xl font-semibold tabular-nums; }
+  .loan-bar { @apply block w-full; }
+  .loan-next { @apply mt-auto flex items-center gap-3 border-t border-line pt-3 text-sm; }
+  .loan-next .btn-secondary { @apply relative z-10 ml-auto; }
+  .loan-closed { @apply py-2.5 text-sm; }
+  .next-card { @apply flex flex-wrap items-center gap-x-6 gap-y-3; }
+  .next-sum { @apply text-2xl font-semibold tabular-nums; }
+  .next-acts { @apply flex w-full flex-wrap gap-2 sm:ml-auto sm:w-auto; }
+  .loan-rows { @apply grid gap-2; }
+  .loan-row { @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.5rem] items-center gap-2; }
+  .sumline { @apply rounded-lg bg-sunken px-3.5 py-2.5 text-sm tabular-nums; }
+
   /* настройки и опасные действия */
   .toggle-row { @apply flex items-start justify-between gap-4; }
   .switch { @apply relative h-6 w-11 flex-none rounded-full bg-line-strong transition-colors; }

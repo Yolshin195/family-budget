@@ -32,6 +32,31 @@ impl ::planning::PaymentsLookup for PaymentsAdapter {
     }
 }
 
+#[async_trait]
+impl ::planning::PaymentsWriter for PaymentsAdapter {
+    async fn pay(&self, project_id: Uuid, user_id: Uuid, p: ::planning::NewPayment) -> AppResult<()> {
+        let item = ::transactions::dto::ItemInput {
+            category_code: Some(p.category_code),
+            amount: Some(p.amount),
+            ..Default::default()
+        };
+        let input = ::transactions::dto::TransactionInput {
+            occurred_on: p.paid_on,
+            tx_kind: "EXPENSE".into(),
+            account_code: p.account_code,
+            items: vec![item],
+            description: Some(p.description),
+            description_lang: p.description_lang.upper().into(),
+            plan_id: Some(p.plan_id),
+            plan_date: Some(p.plan_date),
+            for_person_code: p.for_person_code,
+            ..Default::default()
+        };
+        self.0.create(project_id, user_id, input).await?;
+        Ok(())
+    }
+}
+
 pub struct AccountsAdapter(pub Arc<::accounts::Service>);
 
 #[async_trait]

@@ -103,11 +103,13 @@ pub struct TrashedPlanDto {
     pub plan: PlanDto,
     pub deleted_at: DateTime<Utc>,
     pub deleted_by: Option<Uuid>,
+    /// Это кредит: вернётся вся карточка с её платежами
+    pub loan: bool,
 }
 
 impl From<TrashedPlan> for TrashedPlanDto {
     fn from(t: TrashedPlan) -> Self {
-        Self { plan: t.plan.into(), deleted_at: t.deleted_at, deleted_by: t.deleted_by }
+        Self { plan: t.plan.into(), deleted_at: t.deleted_at, deleted_by: t.deleted_by, loan: false }
     }
 }
 

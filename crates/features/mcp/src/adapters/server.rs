@@ -29,7 +29,7 @@ the user says who it is for — for the whole transaction or per item. A person 
 Transaction amounts are in the account currency; budget figures are in the base currency. \
 Dates are YYYY-MM-DD in the user's local calendar. Write the description in the user's language and, when you can, \
 pass translations into the other two languages (ru, en, th) — names of currencies, accounts, categories and plans too. \
-Depending on permissions you can also add and edit currencies, accounts, categories, places, people, exchange rates, limits and plans; \
+Depending on permissions you can also add and edit currencies, accounts, categories, places, people, exchange rates, limits, plans and loans; \
 an exchange rate is the number of base-currency units for 1 unit of the currency (set_rate also takes the inverse: \
 units of the currency for 1 unit of the base currency). \
 Deleting or archiving anything is not possible through this server; \
@@ -231,7 +231,7 @@ impl BudgetServer {
     }
 
     #[tool(
-        description = "Skip one occurrence of a scheduled payment (it will not be expected anymore). Take plan_id and date from list_upcoming_payments.",
+        description = "Skip one occurrence of a scheduled payment (it will not be expected anymore). A skipped payment of a loan with an end date moves to the end of its term. Take plan_id and date from list_upcoming_payments.",
         annotations(
             title = "Skip scheduled payment",
             read_only_hint = false,
@@ -278,7 +278,7 @@ impl BudgetServer {
     }
 
     #[tool(
-        description = "Change a plan by id: name, account, category or destination account, amount, recurrence, dates, for whom; active=false pauses it, active=true resumes. Only the passed fields change. Confirm with the user first.",
+        description = "Change a plan by id: name, account, category or destination account, amount, recurrence, dates, for whom; active=false pauses it, active=true resumes. A loan's dates and term are changed with update_loan. Only the passed fields change. Confirm with the user first.",
         annotations(
             title = "Edit plan",
             read_only_hint = false,
@@ -294,6 +294,114 @@ impl BudgetServer {
     ) -> Result<CallToolResult, McpError> {
         let c = caller(&ctx)?;
         reply(kernel::i18n::scope(c.lang, self.svc.update_plan(&c, a)).await)
+    }
+
+    #[tool(
+        description = "Loans, instalments, credit cards and mortgages: next payment, how much and how many payments are left, paid so far, debt from the bank statement, whose loan it is (for: a person's code, null — shared). Pass id for all payments of one loan. Loan payments are also in list_upcoming_payments and the budget.",
+        annotations(title = "Loans", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_loans(
+        &self,
+        Parameters(a): Parameters<ListLoansArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let c = caller(&ctx)?;
+        reply(kernel::i18n::scope(c.lang, self.svc.list_loans(&c, a)).await)
+    }
+
+    #[tool(
+        description = "Add a loan: equal payments, amounts by month, a credit card or a mortgage. Its payments appear in the calendar and in list_upcoming_payments by themselves, so do not add a plan for them too. Enter only what is left to pay, not past payments.",
+        annotations(
+            title = "Add loan",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn add_loan(
+        &self,
+        Parameters(a): Parameters<AddLoanArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let c = caller(&ctx)?;
+        reply(kernel::i18n::scope(c.lang, self.svc.add_loan(&c, a)).await)
+    }
+
+    #[tool(
+        description = "Change a loan by id: name, account, category, for whom, monthly payment, next date, number of payments left, amounts by month, debt from a new statement. Paid and skipped payments stay as they were. Only the passed fields change. Confirm with the user first.",
+        annotations(
+            title = "Edit loan",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn update_loan(
+        &self,
+        Parameters(a): Parameters<UpdateLoanArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let c = caller(&ctx)?;
+        reply(kernel::i18n::scope(c.lang, self.svc.update_loan(&c, a)).await)
+    }
+
+    #[tool(
+        description = "Correct the amount of one unpaid loan payment (e.g. this month's bill differs); other months do not change.",
+        annotations(
+            title = "Correct one loan payment",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn set_loan_amount(
+        &self,
+        Parameters(a): Parameters<SetLoanAmountArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let c = caller(&ctx)?;
+        reply(kernel::i18n::scope(c.lang, self.svc.set_loan_amount(&c, a)).await)
+    }
+
+    #[tool(
+        description = "Close a loan: remaining payments leave the calendar, the payment history stays. If the user paid a final amount to close it early, pass it in `paid`. Can be undone with reopen_loan. Confirm with the user first.",
+        annotations(
+            title = "Close loan",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn close_loan(
+        &self,
+        Parameters(a): Parameters<CloseLoanArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let c = caller(&ctx)?;
+        reply(kernel::i18n::scope(c.lang, self.svc.close_loan(&c, a)).await)
+    }
+
+    #[tool(
+        description = "Reopen a closed loan: its remaining payments return to the calendar.",
+        annotations(
+            title = "Reopen loan",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn reopen_loan(
+        &self,
+        Parameters(a): Parameters<LoanIdArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let c = caller(&ctx)?;
+        reply(kernel::i18n::scope(c.lang, self.svc.reopen_loan(&c, a)).await)
     }
 
     #[tool(

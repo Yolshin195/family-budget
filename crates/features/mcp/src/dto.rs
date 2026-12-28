@@ -562,3 +562,121 @@ pub struct UpdatePlanArgs {
     #[serde(rename = "for")]
     pub for_whom: Option<String>,
 }
+
+// ---------------------------------------------------------------- кредиты
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct ListLoansArgs {
+    /// One loan by id (from a previous list_loans): returns all of its payments
+    pub id: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct LoanMonth {
+    /// Payment date YYYY-MM-DD; the day of the month is the same for all payments
+    pub date: String,
+    /// Payment amount in the account currency
+    #[serde(deserialize_with = "amount")]
+    #[schemars(with = "String")]
+    pub amount: String,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct AddLoanArgs {
+    /// equal — the same amount every month (car, phone, instalments) | by_month — a different amount each month (purchases billed together) | card — a credit card: minimum payment and balance, no end date | mortgage — payment, term and separately the debt to the bank
+    pub kind: String,
+    /// Name in `name_lang`, e.g. "Car"
+    pub name: String,
+    /// Language of `name`: ru | en | th (default: the user's language)
+    pub name_lang: Option<String>,
+    /// The name in all app languages (ru, en, th)
+    pub translations: Option<NameTranslations>,
+    /// Account code or name the payments are made from
+    pub account: String,
+    /// Expense category code or name
+    pub category: String,
+    /// Monthly payment (card: minimum payment) in the account currency; not for by_month
+    #[serde(default, deserialize_with = "opt_amount")]
+    #[schemars(with = "Option<String>")]
+    pub amount: Option<String>,
+    /// Date of the next payment YYYY-MM-DD; not for by_month
+    pub next_on: Option<String>,
+    /// How many payments are left, 1–600 (equal, mortgage). Leave out when the user does not know: it can be set later
+    pub payments_left: Option<u32>,
+    /// by_month only: every remaining payment
+    pub amounts: Option<Vec<LoanMonth>>,
+    /// card and mortgage: the debt from the bank statement
+    #[serde(default, deserialize_with = "opt_amount")]
+    #[schemars(with = "Option<String>")]
+    pub debt: Option<String>,
+    /// Statement date of `debt` YYYY-MM-DD (default: today)
+    pub debt_on: Option<String>,
+    /// Whose loan it is: a person's code or name (get_context → people), default "all" — shared by the family. Pass it only when the user says whose it is
+    #[serde(rename = "for")]
+    pub for_whom: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct UpdateLoanArgs {
+    /// Loan id from list_loans
+    pub id: String,
+    /// New name (pass translations too: old ones are dropped when the name changes)
+    pub name: Option<String>,
+    /// Language of the name: ru | en | th (default: the user's language for a new name)
+    pub name_lang: Option<String>,
+    /// Translations to set (with a new name) or to replace one by one (without it); "" removes one
+    pub translations: Option<NameTranslations>,
+    /// New account code or name
+    pub account: Option<String>,
+    /// New expense category code or name
+    pub category: Option<String>,
+    /// New monthly payment for all remaining months (to correct a single month use set_loan_amount); not for by_month
+    #[serde(default, deserialize_with = "opt_amount")]
+    #[schemars(with = "Option<String>")]
+    pub amount: Option<String>,
+    /// New date of the next payment YYYY-MM-DD: the following ones keep its day of the month; not for by_month
+    pub next_on: Option<String>,
+    /// How many payments are left now, 1–600; 0 — the term is not known
+    pub payments_left: Option<u32>,
+    /// by_month only: the full new list of remaining payments, it replaces the old one
+    pub amounts: Option<Vec<LoanMonth>>,
+    /// card and mortgage: the debt from a new bank statement; "" removes it
+    #[serde(default, deserialize_with = "opt_amount")]
+    #[schemars(with = "Option<String>")]
+    pub debt: Option<String>,
+    /// Statement date of `debt` YYYY-MM-DD (default: today)
+    pub debt_on: Option<String>,
+    /// Whose loan it is: a person's code or name; "all" — shared by the family
+    #[serde(rename = "for")]
+    pub for_whom: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct SetLoanAmountArgs {
+    /// Loan id from list_loans
+    pub id: String,
+    /// Date of the unpaid payment to correct YYYY-MM-DD
+    pub date: String,
+    /// New amount of this one payment in the account currency
+    #[serde(deserialize_with = "amount")]
+    #[schemars(with = "String")]
+    pub amount: String,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct CloseLoanArgs {
+    /// Loan id from list_loans
+    pub id: String,
+    /// Closing date YYYY-MM-DD (default: today)
+    pub closed_on: Option<String>,
+    /// How much was paid to close it early, if anything: recorded as an ordinary expense (needs the transactions right)
+    #[serde(default, deserialize_with = "opt_amount")]
+    #[schemars(with = "Option<String>")]
+    pub paid: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct LoanIdArgs {
+    /// Loan id from list_loans
+    pub id: String,
+}

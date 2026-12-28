@@ -11,6 +11,7 @@ use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use crate::domain::{Plan, TrashedPlan};
+use crate::loan::{Change, Loan};
 
 #[async_trait]
 pub trait PlanRepository: Send + Sync {
@@ -22,16 +23,25 @@ pub trait PlanRepository: Send + Sync {
     async fn find(&self, project_id: Uuid, id: Uuid) -> AppResult<Option<Plan>>;
     /// Планы без корзины.
     async fn list(&self, project_id: Uuid) -> AppResult<Vec<Plan>>;
-    /// Убрать план в корзину; `false` — такого плана нет или он уже там. Пропуски остаются.
-    async fn trash(&self, project_id: Uuid, id: Uuid, by: Uuid) -> AppResult<bool>;
-    /// Вернуть план из корзины; `false` — в корзине его нет.
-    async fn restore(&self, project_id: Uuid, id: Uuid) -> AppResult<bool>;
+    /// Убрать планы в корзину — вместе (у кредита их несколько); `false` — таких планов нет или они уже там.
+    /// Пропуски остаются.
+    async fn trash(&self, project_id: Uuid, ids: &[Uuid], by: Uuid) -> AppResult<bool>;
+    /// Вернуть планы из корзины; `false` — в корзине их нет.
+    async fn restore(&self, project_id: Uuid, ids: &[Uuid]) -> AppResult<bool>;
     /// Корзина: последние удалённые — сначала.
     async fn trashed(&self, project_id: Uuid) -> AppResult<Vec<TrashedPlan>>;
     /// Отметить планы (не из корзины): для кого. Возвращает, сколько отмечено.
     async fn assign(&self, project_id: Uuid, ids: &[Uuid], person: Option<&str>) -> AppResult<u64>;
     /// Есть ли планы на категорию — считая корзину: план оттуда можно вернуть.
     async fn uses_category(&self, project_id: Uuid, code: &str) -> AppResult<bool>;
+    /// Карточки кредитов, считая те, чьи планы в корзине.
+    async fn loans(&self, project_id: Uuid) -> AppResult<Vec<Loan>>;
+    /// Свои суммы дат: (план, дата, сумма; 0 — в эту дату платежа нет).
+    async fn amounts(&self, project_id: Uuid) -> AppResult<Vec<(Uuid, NaiveDate, Decimal)>>;
+    /// Перенесённые в конец пропуски кредитов: (план, дата, куда).
+    async fn moves(&self, project_id: Uuid) -> AppResult<Vec<(Uuid, NaiveDate, NaiveDate)>>;
+    /// Записать изменения кредита вместе.
+    async fn apply(&self, project_id: Uuid, change: &Change) -> AppResult<()>;
     /// Пропуски (plan_id, plan_date) в периоде.
     async fn skips(&self, project_id: Uuid, from: NaiveDate, to: NaiveDate) -> AppResult<Vec<(Uuid, NaiveDate)>>;
     async fn add_skip(&self, project_id: Uuid, plan_id: Uuid, date: NaiveDate, by: Uuid) -> AppResult<()>;
@@ -57,6 +67,27 @@ pub struct PaidRef {
 pub trait PaymentsLookup: Send + Sync {
     /// Оплаченные вхождения с датой вхождения в периоде.
     async fn paid(&self, project_id: Uuid, from: NaiveDate, to: NaiveDate) -> AppResult<Vec<PaidRef>>;
+}
+
+/// Платёж, который записывает планирование: досрочное закрытие кредита.
+#[derive(Debug, Clone)]
+pub struct NewPayment {
+    /// Вхождение, которое этим оплачено.
+    pub plan_id: Uuid,
+    pub plan_date: NaiveDate,
+    pub account_code: String,
+    pub category_code: String,
+    pub for_person_code: Option<String>,
+    pub amount: Decimal,
+    pub paid_on: NaiveDate,
+    pub description: String,
+    pub description_lang: Lang,
+}
+
+/// Запись оплаты в фиче `transactions`.
+#[async_trait]
+pub trait PaymentsWriter: Send + Sync {
+    async fn pay(&self, project_id: Uuid, user_id: Uuid, payment: NewPayment) -> AppResult<()>;
 }
 
 /// Что нужно от справочника `accounts`.
@@ -105,6 +136,7 @@ pub trait PeopleLookup: Send + Sync {
 /// Зависимости фичи. Реализации — crates/app/src/wiring/wire_planning.rs.
 pub struct Deps {
     pub payments: Arc<dyn PaymentsLookup>,
+    pub writer: Arc<dyn PaymentsWriter>,
     pub accounts: Arc<dyn AccountsLookup>,
     pub categories: Arc<dyn CategoriesLookup>,
     pub rates: Arc<dyn RatesLookup>,

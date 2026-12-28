@@ -3,17 +3,22 @@
 {% block title %}{{ page.t("title") }}{% endblock %}
 {% block heading %}{{ page.t("title") }}{% endblock %}
 {% block actions %}
-  <a class="btn-secondary" href="/planning/plans"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("list-checks") }}"></use></svg><span class="hide-sm">{{ page.t("manage") }}</span></a>
-  {% if page.can_write() %}<a class="btn-primary" href="/planning/plans/new"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("plus") }}"></use></svg><span class="hide-sm">{{ page.t("add") }}</span></a>{% endif %}
+  <a class="btn-secondary" href="/planning/plans{{ plans_query }}"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("list-checks") }}"></use></svg><span class="hide-sm">{{ page.t("manage") }}</span></a>
+  {% if page.can_write() %}<a class="btn-primary" href="/planning/plans/new{{ plans_query }}"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("plus") }}"></use></svg><span class="hide-sm">{{ page.t("add") }}</span></a>{% endif %}
 {% endblock %}
 {% block content %}
 <div class="toolbar">
   <nav class="pager" aria-label="{{ page.t("month_nav") }}">
-    <a class="btn-icon" href="?month={{ prev }}" aria-label="{{ page.t("prev_month") }}" rel="prev"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("chevron-left") }}"></use></svg></a>
+    <a class="btn-icon" href="{{ prev }}" aria-label="{{ page.t("prev_month") }}" rel="prev"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("chevron-left") }}"></use></svg></a>
     <span class="pager-title" aria-live="polite">{{ month_title }}</span>
-    <a class="btn-icon" href="?month={{ next }}" aria-label="{{ page.t("next_month") }}" rel="next"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("chevron-right") }}"></use></svg></a>
+    <a class="btn-icon" href="{{ next }}" aria-label="{{ page.t("next_month") }}" rel="next"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("chevron-right") }}"></use></svg></a>
   </nav>
-  <a class="btn-ghost btn-sm" href="?month={{ this_month }}">{{ page.t("today") }}</a>
+  <a class="btn-ghost btn-sm" href="{{ this_month }}">{{ page.t("today") }}</a>
+  {% if !chips.is_empty() %}
+  <nav class="chips" aria-label="{{ page.t("for_whom") }}">
+    {% for c in chips %}<a class="chip" href="{{ c.href }}"{% if c.on %} aria-current="true"{% endif %}>{{ c.label }}</a>{% endfor %}
+  </nav>
+  {% endif %}
 </div>
 
 {% if !missing_rates.is_empty() %}
@@ -70,6 +75,7 @@
     {% endfor %}
   </ul>
   {% endfor %}
-  {% if agenda.is_empty() %}<div class="card">{% call m::empty(page, "calendar-days", page.t("nothing_month"), page.t("empty_text"), "/planning/plans/new", page.t("add")) %}{% endcall %}</div>{% endif %}
+  {% if agenda.is_empty() && filtered %}<div class="card">{% call m::empty(page, "calendar-days", page.t("nothing_month"), page.t("filter_empty_text"), "", "") %}{% endcall %}</div>
+  {% else if agenda.is_empty() %}<div class="card">{% call m::empty(page, "calendar-days", page.t("nothing_month"), page.t("empty_text"), "/planning/plans/new", page.t("add")) %}{% endcall %}</div>{% endif %}
 </section>
 {% endblock %}

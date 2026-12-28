@@ -12,8 +12,8 @@ use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use crate::domain::{
-    Account, BudgetReport, Category, Currency, Grant, Limit, Occurrence, Person, Place, Plan, PlanDraft, QuickInfo,
-    Rate, Tx, TxDraft, TxFilter,
+    Account, BudgetReport, Category, Currency, Grant, Limit, Loan, LoanDraft, Occurrence, Person, Place, Plan,
+    PlanDraft, QuickInfo, Rate, Tx, TxDraft, TxFilter,
 };
 
 #[async_trait]
@@ -73,12 +73,49 @@ pub trait Plans: Send + Sync {
         today: NaiveDate,
         lang: Lang,
     ) -> AppResult<Vec<Occurrence>>;
-    async fn skip(&self, project_id: Uuid, user_id: Uuid, plan_id: Uuid, date: NaiveDate) -> AppResult<()>;
+    /// Пропустить платёж; у кредита со сроком он переносится в конец — тогда в ответе его новая дата.
+    async fn skip(
+        &self,
+        project_id: Uuid,
+        user_id: Uuid,
+        plan_id: Uuid,
+        date: NaiveDate,
+    ) -> AppResult<Option<NaiveDate>>;
     /// Все планы проекта (и приостановленные).
     async fn list(&self, project_id: Uuid) -> AppResult<Vec<Plan>>;
     async fn create(&self, project_id: Uuid, user_id: Uuid, draft: &PlanDraft) -> AppResult<Plan>;
     /// Изменить план целиком (в том числе приостановить: `active = false`).
     async fn update(&self, project_id: Uuid, id: Uuid, draft: &PlanDraft) -> AppResult<Plan>;
+}
+
+/// Кредиты (фича `planning`). Удаления нет: закрытый кредит можно открыть снова.
+#[async_trait]
+pub trait Loans: Send + Sync {
+    /// Все кредиты проекта, с закрытыми.
+    async fn list(&self, project_id: Uuid, today: NaiveDate) -> AppResult<Vec<Loan>>;
+    async fn create(&self, project_id: Uuid, user_id: Uuid, draft: &LoanDraft) -> AppResult<Uuid>;
+    /// Изменить кредит целиком: неизменённый черновик ничего не меняет.
+    async fn update(&self, project_id: Uuid, id: Uuid, draft: &LoanDraft, today: NaiveDate) -> AppResult<()>;
+    /// Сумма одного нерешённого платежа.
+    async fn set_amount(
+        &self,
+        project_id: Uuid,
+        id: Uuid,
+        date: NaiveDate,
+        amount: Decimal,
+        today: NaiveDate,
+    ) -> AppResult<()>;
+    /// Закрыть; `paid` — сколько внесли при закрытии (записывается операцией).
+    async fn close(
+        &self,
+        project_id: Uuid,
+        user_id: Uuid,
+        id: Uuid,
+        on: NaiveDate,
+        paid: Option<Decimal>,
+        today: NaiveDate,
+    ) -> AppResult<()>;
+    async fn reopen(&self, project_id: Uuid, id: Uuid) -> AppResult<()>;
 }
 
 /// Справочники: валюты, счета, категории (фичи `currencies`, `accounts`, `categories`). Ни удаления, ни
@@ -158,6 +195,7 @@ pub struct Deps {
     pub ledger: Arc<dyn Ledger>,
     pub budget: Arc<dyn Budget>,
     pub plans: Arc<dyn Plans>,
+    pub loans: Arc<dyn Loans>,
     pub directories: Arc<dyn Directories>,
     pub rates: Arc<dyn Rates>,
     pub limits: Arc<dyn Limits>,

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block content %}
+{% call m::form_alert(error, "amount,date") %}{% endcall %}
+<form method="post" class="card card-pad form max-w-xl" data-form>
+  <input type="hidden" name="_csrf" value="{{ page.csrf() }}">
+  <p>{{ text }}</p>
+  {% if !date_label.is_empty() %}
+  <div class="field"><label class="label" for="date">{{ date_label }}</label>
+    <input class="input" type="date" id="date" name="date" value="{{ f.date }}" required{% call m::aria(error, "date") %}{% endcall %}>{% call m::err(error, "date") %}{% endcall %}</div>
+  {% endif %}
+  {% if !amount_label.is_empty() %}
+  <div class="field"><label class="label" for="amount">{{ amount_label }}, {{ page.cur(currency) }}{% if !amount_required %} <span class="label-note">· {{ page.t("optional") }}</span>{% endif %}</label>
+    <input class="input num" id="amount" name="amount" value="{{ f.amount }}" inputmode="decimal"{% if amount_required %} required autofocus{% endif %}{% call m::aria(error, "amount") %}{% endcall %}>
+    {% if !amount_hint.is_empty() %}<p class="hint">{{ amount_hint }}</p>{% endif %}{% call m::err(error, "amount") %}{% endcall %}</div>
+  {% endif %}
+  <div class="form-actions"><button class="btn-primary">{{ button }}</button><a href="{{ back }}" class="btn-ghost">{{ page.t("cancel") }}</a></div>
+</form>
+{% endblock %}

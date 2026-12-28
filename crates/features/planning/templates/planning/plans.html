@@ -40,10 +40,10 @@
   <div class="card-head"><span class="text-sm text-muted">{{ page.t("count") }}: {{ count }}</span>
     {% if !people.is_empty() %}<a class="btn-ghost btn-sm" href="{{ mark_href }}"><svg class="icon icon-sm" aria-hidden="true"><use href="{{ page.icon("list-checks") }}"></use></svg>{{ page.t("mark_start") }}</a>{% endif %}</div>
   {% for g in groups %}
-  <h2 class="plan-group">{{ g.title }}</h2>
+  <h2 class="plan-group">{{ g.title }}{% if !g.more.is_empty() %} <a class="link" href="{{ g.more }}">{{ page.t("loan.more") }}</a>{% endif %}</h2>
   <ul role="list">
     {% for r in g.rows %}<li{% if !r.p.active %} class="row-muted"{% endif %}>
-      {% if page.can_write() %}<a class="plan-row" href="/planning/plans/{{ r.p.id }}/edit{{ query }}">{% call row(page, r) %}{% endcall %}<svg class="icon icon-sm text-subtle" aria-hidden="true"><use href="{{ page.icon("chevron-right") }}"></use></svg></a>
+      {% if page.can_write() %}<a class="plan-row" href="{{ r.href }}">{% call row(page, r) %}{% endcall %}<svg class="icon icon-sm text-subtle" aria-hidden="true"><use href="{{ page.icon("chevron-right") }}"></use></svg></a>
       {% else %}<div class="plan-row">{% call row(page, r) %}{% endcall %}</div>{% endif %}</li>{% endfor %}
   </ul>
   {% endfor %}

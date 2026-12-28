@@ -18,11 +18,11 @@ In the "Calendar", click "Add". Write a name in any language (translations go in
 
 ![The planned item "Electricity": amount, category and repeat](plan-form.en.webp)
 
-"Repeats" is "Once", "Daily", "Weekly", "Monthly" or "Yearly". "Every N" sets the step: 2 with "Weekly" means every other week. "Starts" is the date of the first payment; leave "Ends" empty or set the date of the last payment, for example for an instalment plan. Click "Save".
+"Repeats" is "Once", "Daily", "Weekly", "Monthly" or "Yearly". "Every N" sets the step: 2 with "Weekly" means every other week. "Starts" is the date of the first payment; leave "Ends" empty or set the date of the last payment. For instalments, [Loans](@/guides/loans/index.en.md) is handier: it shows how much is left. Click "Save".
 
 ## 2. See the whole month
 
-Each payment sits on its day in the calendar, and its colour shows the status: "Expected", "Overdue", "Paid" or "Skipped" (struck through). At the top are the month's totals: "Still to pay" with the number of overdue items, "Paid from plans" and "Expected income". The arrows switch months and "Today" brings you back to the current one.
+Each payment sits on its day in the calendar, and its colour shows the status: "Expected", "Overdue", "Paid" or "Skipped" (struck through). At the top are the month's totals: "Still to pay" with the number of overdue items, "Paid from plans" and "Expected income". The arrows switch months and "Today" brings you back to the current one. If the budget has several people, the "All", "Mine" and name buttons show one person's payments, both in the days and in the totals.
 
 ![The payment calendar: paid, expected and overdue items](calendar.en.webp)
 
