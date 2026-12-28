@@ -10,7 +10,7 @@ use kernel::web::Choice;
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
-use crate::domain::Plan;
+use crate::domain::{Plan, TrashedPlan};
 
 #[async_trait]
 pub trait PlanRepository: Send + Sync {
@@ -18,10 +18,20 @@ pub trait PlanRepository: Send + Sync {
     async fn update(&self, plan: &Plan) -> AppResult<()>;
     /// Закрыть план `old` и записать продолжение серии `next` — вместе (смена правила дат, этап 0, Ц4).
     async fn continue_series(&self, old: &Plan, next: &Plan) -> AppResult<()>;
+    /// План не из корзины.
     async fn find(&self, project_id: Uuid, id: Uuid) -> AppResult<Option<Plan>>;
+    /// Планы без корзины.
     async fn list(&self, project_id: Uuid) -> AppResult<Vec<Plan>>;
-    /// `true`, если план был удалён (пропуски удаляются вместе с ним).
-    async fn delete(&self, project_id: Uuid, id: Uuid) -> AppResult<bool>;
+    /// Убрать план в корзину; `false` — такого плана нет или он уже там. Пропуски остаются.
+    async fn trash(&self, project_id: Uuid, id: Uuid, by: Uuid) -> AppResult<bool>;
+    /// Вернуть план из корзины; `false` — в корзине его нет.
+    async fn restore(&self, project_id: Uuid, id: Uuid) -> AppResult<bool>;
+    /// Корзина: последние удалённые — сначала.
+    async fn trashed(&self, project_id: Uuid) -> AppResult<Vec<TrashedPlan>>;
+    /// Отметить планы (не из корзины): для кого. Возвращает, сколько отмечено.
+    async fn assign(&self, project_id: Uuid, ids: &[Uuid], person: Option<&str>) -> AppResult<u64>;
+    /// Есть ли планы на категорию — считая корзину: план оттуда можно вернуть.
+    async fn uses_category(&self, project_id: Uuid, code: &str) -> AppResult<bool>;
     /// Пропуски (plan_id, plan_date) в периоде.
     async fn skips(&self, project_id: Uuid, from: NaiveDate, to: NaiveDate) -> AppResult<Vec<(Uuid, NaiveDate)>>;
     async fn add_skip(&self, project_id: Uuid, plan_id: Uuid, date: NaiveDate, by: Uuid) -> AppResult<()>;
@@ -74,10 +84,29 @@ pub trait CategoriesLookup: Send + Sync {
     async fn titles(&self, project_id: Uuid, lang: Lang) -> AppResult<Vec<(String, String)>>;
 }
 
+/// Человек из справочника `people`: для кого план.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PersonInfo {
+    pub code: String,
+    /// Имя на языке запроса.
+    pub title: String,
+    /// Участник проекта: запись того, кто смотрит, в выборе — «Для себя».
+    pub user_id: Option<Uuid>,
+    pub archived: bool,
+}
+
+/// Что нужно от справочника `people`.
+#[async_trait]
+pub trait PeopleLookup: Send + Sync {
+    /// Все люди проекта, с архивными: старый план показывает своего получателя.
+    async fn all(&self, project_id: Uuid, lang: Lang) -> AppResult<Vec<PersonInfo>>;
+}
+
 /// Зависимости фичи. Реализации — crates/app/src/wiring/wire_planning.rs.
 pub struct Deps {
     pub payments: Arc<dyn PaymentsLookup>,
     pub accounts: Arc<dyn AccountsLookup>,
     pub categories: Arc<dyn CategoriesLookup>,
     pub rates: Arc<dyn RatesLookup>,
+    pub people: Arc<dyn PeopleLookup>,
 }

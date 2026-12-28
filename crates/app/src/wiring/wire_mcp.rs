@@ -287,6 +287,7 @@ impl ::mcp::Plans for PlansAdapter {
                 account_code: o.plan.account_code.clone(),
                 category_code: o.plan.category_code.clone(),
                 to_account_code: o.plan.to_account_code.clone(),
+                for_person_code: o.plan.for_person_code.clone(),
                 transaction_id: o.transaction_id,
             })
             .collect())
@@ -328,6 +329,7 @@ fn plan_from(p: ::planning::PlanDto) -> Plan {
             start_on: p.start_on,
             end_on: p.end_on,
             active: p.active,
+            for_person_code: p.for_person_code,
         },
     }
 }
@@ -349,6 +351,8 @@ fn plan_input(d: &PlanDraft) -> ::planning::dto::PlanInput {
         start_on: d.start_on,
         end_on: d.end_on,
         active: d.active,
+        // Черновик всегда полный: пусто — «Для всех» явно, а не «оставить как было».
+        for_person_code: Some(d.for_person_code.clone().unwrap_or_default()),
     }
 }
 

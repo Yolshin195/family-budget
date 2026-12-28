@@ -22,7 +22,9 @@ use utoipa::OpenApi;
 
 pub use domain::ToBase;
 pub use dto::{OccurrenceDto, PlanDto};
-pub use ports::{AccountsLookup, CategoriesLookup, Deps, PaidRef, PaymentsLookup, RatesLookup};
+pub use ports::{
+    AccountsLookup, CategoriesLookup, Deps, PaidRef, PaymentsLookup, PeopleLookup, PersonInfo, RatesLookup,
+};
 /// Use cases фичи.
 pub use service::PlanningService as Service;
 

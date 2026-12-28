@@ -250,7 +250,7 @@ impl BudgetServer {
     }
 
     #[tool(
-        description = "Plans: scheduled and recurring operations (rent, salary, subscriptions) with their accounts, categories, amounts, recurrence and whether they are active.",
+        description = "Plans: scheduled and recurring operations (rent, salary, subscriptions) with their accounts, categories, amounts, recurrence, whose payment it is (for: a person's code, null — shared) and whether they are active.",
         annotations(title = "Plans", read_only_hint = true, open_world_hint = false)
     )]
     async fn list_plans(&self, ctx: RequestContext<RoleServer>) -> Result<CallToolResult, McpError> {
@@ -278,7 +278,7 @@ impl BudgetServer {
     }
 
     #[tool(
-        description = "Change a plan by id: name, account, category or destination account, amount, recurrence, dates; active=false pauses it, active=true resumes. Only the passed fields change. Confirm with the user first.",
+        description = "Change a plan by id: name, account, category or destination account, amount, recurrence, dates, for whom; active=false pauses it, active=true resumes. Only the passed fields change. Confirm with the user first.",
         annotations(
             title = "Edit plan",
             read_only_hint = false,

@@ -6,13 +6,19 @@ use std::sync::{Arc, Mutex};
 use chrono::NaiveDate;
 use kernel::error::{AppError, AppResult};
 use kernel::i18n::Lang;
+use kernel::testing::TestDb;
 use kernel::web::Choice;
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use crate::adapters::memory::InMemoryPlanRepository;
+use crate::adapters::postgres::PostgresPlanRepository;
+use crate::domain::Due;
 use crate::dto::PlanInput;
-use crate::ports::{AccountsLookup, CategoriesLookup, Deps, PaidRef, PaymentsLookup, RatesLookup};
+use crate::ports::{
+    AccountsLookup, CategoriesLookup, Deps, PaidRef, PaymentsLookup, PeopleLookup, PersonInfo, PlanRepository,
+    RatesLookup,
+};
 use crate::service::PlanningService;
 
 #[derive(Default)]
@@ -66,18 +72,55 @@ impl CategoriesLookup for FakeCategories {
     }
 }
 
+/// Анна — участница, Марк — ребёнок без аккаунта, няня — в архиве (или пока нет: `nanny_archived`).
+#[derive(Default)]
+struct FakePeople {
+    nanny_archived: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl PeopleLookup for Arc<FakePeople> {
+    async fn all(&self, _p: Uuid, _l: Lang) -> AppResult<Vec<PersonInfo>> {
+        let person = |code: &str, title: &str, archived| PersonInfo {
+            code: code.into(),
+            title: title.into(),
+            user_id: None,
+            archived,
+        };
+        let gone = self.nanny_archived.load(std::sync::atomic::Ordering::Relaxed);
+        Ok(vec![person("ANNA", "Анна", false), person("MARK", "Марк", false), person("NANNY", "Няня", gone)])
+    }
+}
+
 fn setup() -> (PlanningService, Arc<FakePayments>) {
+    let (svc, payments, _) = setup_on(Arc::new(InMemoryPlanRepository::default()));
+    (svc, payments)
+}
+
+fn setup_on(repo: Arc<dyn PlanRepository>) -> (PlanningService, Arc<FakePayments>, Arc<FakePeople>) {
     let payments = Arc::new(FakePayments::default());
+    let people = Arc::new(FakePeople::default());
     let svc = PlanningService::new(
-        Arc::new(InMemoryPlanRepository::default()),
+        repo,
         Deps {
             payments: Arc::new(payments.clone()),
             accounts: Arc::new(FakeAccounts),
             categories: Arc::new(FakeCategories),
             rates: Arc::new(FakeRates),
+            people: Arc::new(people.clone()),
         },
     );
-    (svc, payments)
+    (svc, payments, people)
+}
+
+/// Хранилища для теста: in-memory и, если задан `TEST_DATABASE_URL`, PostgreSQL (техдолг #10).
+async fn repos(name: &str) -> Vec<(&'static str, Arc<dyn PlanRepository>, Option<TestDb>)> {
+    let mut out: Vec<(&'static str, Arc<dyn PlanRepository>, Option<TestDb>)> =
+        vec![("memory", Arc::new(InMemoryPlanRepository::default()), None)];
+    if let Some(db) = TestDb::migrated(name, vec![sqlx::migrate!("./migrations")]).await {
+        out.push(("postgres", Arc::new(PostgresPlanRepository::new(db.pool.clone())), Some(db)));
+    }
+    out
 }
 
 fn d(m: u32, day: u32) -> NaiveDate {
@@ -101,6 +144,7 @@ fn rent() -> PlanInput {
         start_on: d(1, 5),
         end_on: None,
         active: true,
+        for_person_code: None,
     }
 }
 
@@ -194,21 +238,159 @@ async fn foreign_project_undo_and_purge() {
     let plan = svc.create(mine, user, rent()).await.unwrap();
     assert!(matches!(svc.get(other, plan.id).await.unwrap_err(), AppError::NotFound(_)));
     assert!(matches!(svc.update(other, plan.id, rent()).await.unwrap_err(), AppError::NotFound(_)));
-    assert!(matches!(svc.delete_with_undo(other, plan.id).await.unwrap_err(), AppError::NotFound(_)));
+    assert!(matches!(svc.delete(other, user, plan.id).await.unwrap_err(), AppError::NotFound(_)));
     assert!(matches!(svc.skip(other, user, plan.id, d(1, 5)).await.unwrap_err(), AppError::NotFound(_)));
     assert!(svc.occurrences(other, d(1, 1), d(12, 31), d(1, 1)).await.unwrap().is_empty());
 
     svc.skip(mine, user, plan.id, d(2, 5)).await.unwrap();
-    let token = svc.delete_with_undo(mine, plan.id).await.unwrap();
+    svc.delete(mine, user, plan.id).await.unwrap();
     assert!(svc.get(mine, plan.id).await.is_err());
-    svc.undo_delete(mine, user, token).await.unwrap();
+    assert!(matches!(svc.restore(other, plan.id).await.unwrap_err(), AppError::NotFound(_)), "чужая корзина");
+    assert!(svc.trashed(other).await.unwrap().is_empty());
+    svc.restore(mine, plan.id).await.unwrap();
     let feb = svc.occurrences(mine, d(2, 1), d(2, 28), d(1, 1)).await.unwrap();
     assert_eq!(feb[0].status, "SKIPPED", "пропуски вернулись вместе с планом");
 
-    svc.set_active(mine, plan.id, false).await.unwrap();
-    assert!(!svc.get(mine, plan.id).await.unwrap().active);
-    assert_eq!(svc.purge_project(mine).await.unwrap(), 1);
-    assert!(svc.list(mine).await.unwrap().is_empty());
+    let second = svc.create(mine, user, rent()).await.unwrap();
+    svc.delete(mine, user, second.id).await.unwrap();
+    assert_eq!(svc.purge_project(mine).await.unwrap(), 2, "проект очищается вместе с корзиной");
+    assert!(svc.list(mine).await.unwrap().is_empty() && svc.trashed(mine).await.unwrap().is_empty());
+}
+
+/// Корзина: план пропадает из календаря и списков, но не теряется — оплата, пропуск и «для кого» возвращаются с ним.
+#[tokio::test]
+async fn trash_keeps_everything_until_restored() {
+    for (repo, storage, db) in repos("plan_trash").await {
+        eprintln!("хранилище: {repo}");
+        let (svc, payments, _) = setup_on(storage);
+        let (p, u, by) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let plan = svc.create(p, u, PlanInput { for_person_code: Some("mark".into()), ..rent() }).await.unwrap();
+        let other = svc.create(p, u, PlanInput { name: "Свет".into(), ..rent() }).await.unwrap();
+        payments.0.lock().unwrap().push(PaidRef {
+            plan_id: plan.id,
+            plan_date: d(9, 5),
+            transaction_id: Uuid::new_v4(),
+            amount: Decimal::from(15000),
+            currency: "THB".into(),
+            paid_on: d(9, 5),
+        });
+        svc.skip(p, u, plan.id, d(8, 5)).await.unwrap();
+        let before = svc.occurrences(p, d(8, 1), d(12, 31), d(10, 9)).await.unwrap().len();
+
+        svc.delete(p, by, plan.id).await.unwrap();
+        assert!(matches!(svc.delete(p, by, plan.id).await.unwrap_err(), AppError::NotFound(_)), "уже в корзине");
+        assert_eq!(svc.list(p).await.unwrap().iter().map(|x| x.id).collect::<Vec<_>>(), vec![other.id]);
+        let left = svc.occurrences(p, d(8, 1), d(12, 31), d(10, 9)).await.unwrap();
+        assert!(left.iter().all(|o| o.plan.id == other.id), "в календаре остался план из корзины");
+        assert!(!svc.due(p, d(10, 9)).await.unwrap().contains_key(&plan.id));
+        assert_eq!(svc.occurrence_kind(p, plan.id, d(10, 5)).await.unwrap(), None, "оплатить план из корзины нельзя");
+        assert!(matches!(svc.update(p, plan.id, rent()).await.unwrap_err(), AppError::NotFound(_)));
+        assert_eq!(svc.assign(p, &[plan.id, other.id], "anna").await.unwrap(), 1, "план из корзины не отмечается");
+        let trash = svc.trashed(p).await.unwrap();
+        assert_eq!((trash.len(), trash[0].plan.id, trash[0].deleted_by), (1, plan.id, Some(by)));
+
+        svc.restore(p, plan.id).await.unwrap();
+        assert!(matches!(svc.restore(p, plan.id).await.unwrap_err(), AppError::NotFound(_)), "уже возвращён");
+        assert!(svc.trashed(p).await.unwrap().is_empty());
+        let back = svc.occurrences(p, d(8, 1), d(12, 31), d(10, 9)).await.unwrap();
+        assert_eq!(back.len(), before);
+        let st: Vec<_> =
+            back.iter().filter(|o| o.plan.id == plan.id).take(2).map(|o| (o.date, o.status.as_str())).collect();
+        assert_eq!(st, vec![(d(8, 5), "SKIPPED"), (d(9, 5), "PAID")]);
+        assert_eq!(svc.get(p, plan.id).await.unwrap().for_person_code.as_deref(), Some("MARK"));
+        if let Some(db) = db {
+            db.close().await;
+        }
+    }
+}
+
+/// Категорию с планом в корзине менять нельзя так же, как с обычным: вернувшийся план должен остаться верным.
+#[tokio::test]
+async fn trashed_plan_still_uses_its_category() {
+    for (repo, storage, db) in repos("plan_category").await {
+        eprintln!("хранилище: {repo}");
+        let (svc, _, _) = setup_on(storage);
+        let (p, u) = (Uuid::new_v4(), Uuid::new_v4());
+        assert!(!svc.uses_category(p, "RENT").await.unwrap());
+        let plan = svc.create(p, u, rent()).await.unwrap();
+        svc.delete(p, u, plan.id).await.unwrap();
+        assert!(svc.uses_category(p, "RENT").await.unwrap());
+        assert!(!svc.uses_category(p, "SALARY").await.unwrap());
+        assert!(!svc.uses_category(Uuid::new_v4(), "RENT").await.unwrap());
+        if let Some(db) = db {
+            db.close().await;
+        }
+    }
+}
+
+/// «Для кого» — активный человек проекта; без поля получатель не меняется (старые клиенты API); прежний получатель
+/// из архива остаётся.
+#[tokio::test]
+async fn recipient_rules() {
+    for (repo, storage, db) in repos("plan_people").await {
+        eprintln!("хранилище: {repo}");
+        let (svc, _, people) = setup_on(storage);
+        let (p, u) = (Uuid::new_v4(), Uuid::new_v4());
+        let with = |who: &str| PlanInput { for_person_code: Some(who.into()), ..rent() };
+        assert_eq!(svc.create(p, u, rent()).await.unwrap().for_person_code, None, "по умолчанию — для всех");
+        assert!(
+            matches!(svc.create(p, u, with("nobody")).await.unwrap_err(), AppError::Validation(m) if m.starts_with("for_person_code"))
+        );
+
+        let plan = svc.create(p, u, with("nanny")).await.unwrap();
+        assert_eq!(plan.for_person_code.as_deref(), Some("NANNY"));
+        people.nanny_archived.store(true, std::sync::atomic::Ordering::Relaxed);
+        let kept = svc.update(p, plan.id, PlanInput { amount: Decimal::ONE, ..rent() }).await.unwrap();
+        assert_eq!(kept.for_person_code.as_deref(), Some("NANNY"), "поле не передали — получатель прежний");
+        assert!(svc.update(p, plan.id, with("nanny")).await.is_ok(), "прежний получатель остаётся и из архива");
+        assert!(svc.create(p, u, with("nanny")).await.is_err(), "новый план — только для активного человека");
+        assert_eq!(svc.update(p, plan.id, with("all")).await.unwrap().for_person_code, None);
+
+        let ids: Vec<Uuid> = svc.list(p).await.unwrap().iter().map(|x| x.id).collect();
+        assert!(svc.assign(p, &ids, "nanny").await.is_err());
+        assert_eq!(svc.assign(Uuid::new_v4(), &ids, "mark").await.unwrap(), 0, "чужой проект");
+        assert_eq!(svc.assign(p, &ids, "mark").await.unwrap(), 2);
+        assert!(svc.list(p).await.unwrap().iter().all(|x| x.for_person_code.as_deref() == Some("MARK")));
+        assert_eq!(svc.assign(p, &ids[..1], "all").await.unwrap(), 1);
+        assert_eq!(svc.get(p, ids[0]).await.unwrap().for_person_code, None);
+        assert_eq!(svc.get(p, ids[1]).await.unwrap().for_person_code.as_deref(), Some("MARK"));
+        if let Some(db) = db {
+            db.close().await;
+        }
+    }
+}
+
+/// Продолжение серии после смены правила дат — для того же человека.
+#[tokio::test]
+async fn series_keeps_recipient() {
+    let (svc, _) = setup();
+    let (p, u) = (Uuid::new_v4(), Uuid::new_v4());
+    let plan = svc.create(p, u, PlanInput { for_person_code: Some("ANNA".into()), ..rent() }).await.unwrap();
+    let next = svc.update_on(p, plan.id, PlanInput { start_on: d(1, 10), ..rent() }, d(10, 19)).await.unwrap();
+    assert_ne!(next.id, plan.id);
+    assert_eq!(next.for_person_code.as_deref(), Some("ANNA"));
+}
+
+/// Сроки в списке планов: оплата и пропуск сдвигают дату, остановленный план срока не имеет.
+#[tokio::test]
+async fn due_dates_follow_payments_and_skips() {
+    let (svc, payments) = setup();
+    let (p, u) = (Uuid::new_v4(), Uuid::new_v4());
+    let plan = svc.create(p, u, rent()).await.unwrap();
+    let paused = svc.create(p, u, PlanInput { active: false, ..rent() }).await.unwrap();
+    assert_eq!(svc.due(p, d(10, 9)).await.unwrap().get(&plan.id), Some(&Due::Overdue(d(10, 5))));
+    svc.skip(p, u, plan.id, d(10, 5)).await.unwrap();
+    assert_eq!(svc.due(p, d(10, 9)).await.unwrap().get(&plan.id), Some(&Due::Next(d(11, 5))));
+    payments.0.lock().unwrap().push(PaidRef {
+        plan_id: plan.id,
+        plan_date: d(11, 5),
+        transaction_id: Uuid::new_v4(),
+        amount: Decimal::ONE,
+        currency: "THB".into(),
+        paid_on: d(10, 9),
+    });
+    let due = svc.due(p, d(10, 9)).await.unwrap();
+    assert_eq!((due.get(&plan.id), due.get(&paused.id)), (Some(&Due::Next(d(12, 5))), None));
 }
 
 /// Ц4: «Электричество» с 16.10 оплачено 16.10; 19.10 дату начала поменяли на 01.10. Оплата 16.10 остаётся

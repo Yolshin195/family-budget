@@ -690,7 +690,7 @@ impl McpService {
         let rows: Vec<Value> = list
             .iter()
             .map(|o| {
-                json!({"plan_id": o.plan_id, "name": o.name, "date": o.date, "status": o.status, "kind": o.kind, "amount": o.amount, "account": o.account_code, "category": o.category_code, "to_account": o.to_account_code, "transaction_id": o.transaction_id})
+                json!({"plan_id": o.plan_id, "name": o.name, "date": o.date, "status": o.status, "kind": o.kind, "amount": o.amount, "account": o.account_code, "category": o.category_code, "to_account": o.to_account_code, "for": o.for_person_code, "transaction_id": o.transaction_id})
             })
             .collect();
         let open = list.iter().filter(|o| o.status == "EXPECTED" || o.status == "OVERDUE").count();
@@ -1040,6 +1040,12 @@ impl McpService {
         } else {
             let category = occ.category_code.clone().ok_or_else(|| ToolError("the plan has no category".into()))?;
             draft.items = vec![TxItem::simple(category, amount)];
+            // Чей план — для того и операция; человек из архива новым получателем быть не может.
+            if let Some(code) = &occ.for_person_code {
+                let people = self.deps.directories.people(caller.project_id).await?;
+                draft.for_person =
+                    people.iter().any(|p| p.code == *code && !p.archived).then(|| occ.for_person_code.clone());
+            }
         }
         draft.description = Some(occ.name.clone());
         draft.plan_id = Some(plan_id);
@@ -1844,6 +1850,10 @@ impl McpService {
                 .ok_or_else(|| ToolError(format!("category: required for an {} plan", kind.to_lowercase())))?;
             (Some(self.category_of_kind(caller, &kind, "category", c).await?), None)
         };
+        let for_person_code = match a.for_whom.as_deref() {
+            Some(w) => person_of(&self.deps.directories.people(caller.project_id).await?, "for", w, None)?,
+            None => None,
+        };
         let draft = PlanDraft {
             name,
             kind,
@@ -1856,6 +1866,7 @@ impl McpService {
             start_on,
             end_on,
             active: true,
+            for_person_code,
         };
         let plan = self.deps.plans.create(caller.project_id, caller.user_id, &draft).await?;
         self.audit_write(caller, "add_plan", &[("plan", plan.id.to_string())]).await;
@@ -1890,7 +1901,8 @@ impl McpService {
             || a.interval.is_some()
             || a.start_on.is_some()
             || a.end_on.is_some()
-            || a.active.is_some();
+            || a.active.is_some()
+            || a.for_whom.is_some();
         if !changes {
             return Err(nothing_to_change());
         }
@@ -1922,6 +1934,11 @@ impl McpService {
         }
         if let Some(active) = a.active {
             d.active = active;
+        }
+        if let Some(w) = a.for_whom.as_deref() {
+            let people = self.deps.directories.people(caller.project_id).await?;
+            let keep: Vec<String> = old.draft.for_person_code.iter().cloned().collect();
+            d.for_person_code = person_of(&people, "for", w, Some(&keep))?;
         }
         if a.account.is_some() || a.to_account.is_some() {
             let accounts = self.deps.directories.accounts(caller.project_id).await?;
@@ -2144,6 +2161,7 @@ fn plan_json(p: &Plan, lang: Lang) -> Value {
         "start_on": d.start_on,
         "end_on": d.end_on,
         "active": d.active,
+        "for": d.for_person_code,
     })
 }
 

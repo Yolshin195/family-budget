@@ -1,27 +1,25 @@
 //! Use cases фичи «Планирование». Знает только домен и порты.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::NaiveDate;
-use kernel::code::ensure_ref;
+use kernel::code::{ensure_ref, normalize};
 use kernel::error::{AppError, AppResult};
 use kernel::i18n::Lang;
 use kernel::web::Choice;
 use uuid::Uuid;
 
-use crate::domain::{Plan, ToBase, status};
-use crate::dto::{OccurrenceDto, PlanDto, PlanInput};
-use crate::ports::{Deps, PlanRepository};
+use crate::domain::{Due, Plan, ToBase, status};
+use crate::dto::{OccurrenceDto, PlanDto, PlanInput, TrashedPlanDto, recipient_of};
+use crate::ports::{Deps, PersonInfo, PlanRepository};
 
 pub struct PlanningService {
     repo: Arc<dyn PlanRepository>,
     deps: Deps,
-    /// Удалённые планы с их пропусками — для «Отменить» в тосте.
-    undo: kernel::undo::UndoBuffer<(Plan, Vec<NaiveDate>)>,
 }
 
-/// Окно, в котором ищутся пропуски удаляемого плана (весь разумный диапазон дат).
+/// Весь разумный диапазон дат: решения по планам за всё время.
 fn all_dates() -> (NaiveDate, NaiveDate) {
     (NaiveDate::from_ymd_opt(1900, 1, 1).unwrap_or_default(), NaiveDate::from_ymd_opt(2999, 12, 31).unwrap_or_default())
 }
@@ -31,13 +29,14 @@ const MAX_RANGE_DAYS: i64 = 3 * 366;
 
 impl PlanningService {
     pub fn new(repo: Arc<dyn PlanRepository>, deps: Deps) -> Self {
-        Self { repo, deps, undo: Default::default() }
+        Self { repo, deps }
     }
 
     pub async fn create(&self, project_id: Uuid, user_id: Uuid, input: PlanInput) -> AppResult<PlanDto> {
         let plan = Plan::create(project_id, user_id, input.into_domain().map_err(AppError::Validation)?)
             .map_err(AppError::Validation)?;
         self.check_refs(project_id, &plan).await?;
+        self.check_person(project_id, plan.for_person_code.as_deref(), None).await?;
         self.repo.insert(&plan).await?;
         Ok(plan.into())
     }
@@ -73,6 +72,7 @@ impl PlanningService {
         let mut plan = before.clone();
         plan.change(input.into_domain().map_err(AppError::Validation)?).map_err(AppError::Validation)?;
         self.check_refs(project_id, &plan).await?;
+        self.check_person(project_id, plan.for_person_code.as_deref(), before.for_person_code.as_deref()).await?;
         if plan.same_dates(&before) || !before.has_dates_before(today) {
             self.repo.update(&plan).await?;
             return Ok(plan.into());
@@ -96,43 +96,50 @@ impl PlanningService {
         Ok(next.into())
     }
 
-    /// Удаление плана; оплаченные им транзакции остаются (ссылка plan_id просто перестаёт резолвиться).
-    pub async fn delete(&self, project_id: Uuid, id: Uuid) -> AppResult<()> {
-        if self.repo.delete(project_id, id).await? { Ok(()) } else { Err(not_found(id)) }
+    /// Удаление плана — в корзину: из календаря, списков и бюджета он пропадает, оплаты остаются в ленте,
+    /// а вернуть его можно в любой момент ([`Self::restore`]).
+    pub async fn delete(&self, project_id: Uuid, user_id: Uuid, id: Uuid) -> AppResult<()> {
+        if self.repo.trash(project_id, id, user_id).await? { Ok(()) } else { Err(not_found(id)) }
     }
 
-    /// Удаление из интерфейса: план и его пропуски запоминаются — токен для «Отменить».
-    pub async fn delete_with_undo(&self, project_id: Uuid, id: Uuid) -> AppResult<Uuid> {
-        let plan = self.load(project_id, id).await?;
+    /// Корзина: последние удалённые — сначала.
+    pub async fn trashed(&self, project_id: Uuid) -> AppResult<Vec<TrashedPlanDto>> {
+        Ok(self.repo.trashed(project_id).await?.into_iter().map(Into::into).collect())
+    }
+
+    /// Вернуть план из корзины — с тем же id, оплатами и пропусками.
+    pub async fn restore(&self, project_id: Uuid, id: Uuid) -> AppResult<()> {
+        if self.repo.restore(project_id, id).await? { Ok(()) } else { Err(not_found(id)) }
+    }
+
+    /// Отметить сразу несколько планов: для кого (`all` или пусто — «Для всех»). Возвращает, сколько отмечено.
+    pub async fn assign(&self, project_id: Uuid, ids: &[Uuid], person: &str) -> AppResult<u64> {
+        let code = recipient_of(Some(person.to_string()))
+            .flatten()
+            .map(|c| normalize("for_person_code", &c))
+            .transpose()
+            .map_err(AppError::Validation)?;
+        self.check_person(project_id, code.as_deref(), None).await?;
+        self.repo.assign(project_id, ids, code.as_deref()).await
+    }
+
+    /// Ближайший нерешённый срок каждого активного плана; плана нет в ответе — ждать нечего.
+    pub async fn due(&self, project_id: Uuid, today: NaiveDate) -> AppResult<HashMap<Uuid, Due>> {
         let (from, to) = all_dates();
-        let skips = self
-            .repo
-            .skips(project_id, from, to)
-            .await?
-            .into_iter()
-            .filter(|(p, _)| *p == id)
-            .map(|(_, d)| d)
-            .collect();
-        self.delete(project_id, id).await?;
-        Ok(self.undo.put(project_id, (plan, skips)))
-    }
-
-    /// «Отменить»: вернуть план с тем же id и его пропуски.
-    pub async fn undo_delete(&self, project_id: Uuid, user_id: Uuid, token: Uuid) -> AppResult<()> {
-        let (plan, skips) =
-            self.undo.take(project_id, token).ok_or_else(|| AppError::NotFound("отменить уже нельзя".into()))?;
-        self.repo.insert(&plan).await?;
-        for d in skips {
-            self.repo.add_skip(project_id, plan.id, d, user_id).await?;
+        let mut solved: HashMap<Uuid, BTreeSet<NaiveDate>> = HashMap::new();
+        for p in self.deps.payments.paid(project_id, from, to).await? {
+            solved.entry(p.plan_id).or_default().insert(p.plan_date);
         }
-        Ok(())
-    }
-
-    /// Остановить или возобновить план (остановленный показывает только решённые вхождения).
-    pub async fn set_active(&self, project_id: Uuid, id: Uuid, active: bool) -> AppResult<()> {
-        let mut plan = self.load(project_id, id).await?;
-        plan.active = active;
-        self.repo.update(&plan).await
+        for (plan, date) in self.repo.skips(project_id, from, to).await? {
+            solved.entry(plan).or_default().insert(date);
+        }
+        let none = BTreeSet::new();
+        let plans = self.repo.list(project_id).await?;
+        Ok(plans
+            .iter()
+            .filter(|p| p.active)
+            .filter_map(|p| Some((p.id, p.due(today, solved.get(&p.id).unwrap_or(&none))?)))
+            .collect())
     }
 
     /// Удалить все планы проекта (удаление проекта или аккаунта).
@@ -227,9 +234,9 @@ impl PlanningService {
         Ok(Some((plan.tx_kind, skipped)))
     }
 
-    /// Публичный контракт для категорий: есть ли планы на категорию (тогда её тип не меняется).
+    /// Публичный контракт для категорий: есть ли планы на категорию, хотя бы в корзине (тогда её тип не меняется).
     pub async fn uses_category(&self, project_id: Uuid, code: &str) -> AppResult<bool> {
-        Ok(self.repo.list(project_id).await?.iter().any(|p| p.category_code.as_deref() == Some(code)))
+        self.repo.uses_category(project_id, code).await
     }
 
     /// Пропустить вхождение (без транзакции).
@@ -268,12 +275,25 @@ impl PlanningService {
         Ok(self.deps.accounts.currencies(project_id).await?.into_iter().collect())
     }
 
+    /// Люди проекта, с архивными (форма показывает активных и получателя самого плана), имена — на языке `lang`.
+    pub async fn people(&self, project_id: Uuid, lang: Lang) -> AppResult<Vec<PersonInfo>> {
+        self.deps.people.all(project_id, lang).await
+    }
+
     pub async fn category_titles(&self, project_id: Uuid, lang: Lang) -> AppResult<Vec<(String, String)>> {
         self.deps.categories.titles(project_id, lang).await
     }
 
     async fn load(&self, project_id: Uuid, id: Uuid) -> AppResult<Plan> {
         self.repo.find(project_id, id).await?.ok_or_else(|| not_found(id))
+    }
+
+    /// Для кого — активный человек проекта; получатель, который у плана уже был (`before`), остаётся и после
+    /// архивации, как в операциях.
+    async fn check_person(&self, project_id: Uuid, code: Option<&str>, before: Option<&str>) -> AppResult<()> {
+        let Some(code) = code.filter(|c| Some(*c) != before) else { return Ok(()) };
+        let people = self.deps.people.all(project_id, Lang::default()).await?;
+        ensure_ref(people.iter().any(|p| p.code == code && !p.archived), "for_person_code", code)
     }
 
     async fn check_refs(&self, project_id: Uuid, plan: &Plan) -> AppResult<()> {

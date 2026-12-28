@@ -523,6 +523,9 @@ pub struct AddPlanArgs {
     pub start_on: Option<String>,
     /// Last date YYYY-MM-DD (default: no end)
     pub end_on: Option<String>,
+    /// Whose payment it is: a person's code or name (get_context → people), default "all" — shared by the family. Pass it only when the user says whose it is
+    #[serde(rename = "for")]
+    pub for_whom: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -555,4 +558,7 @@ pub struct UpdatePlanArgs {
     pub end_on: Option<String>,
     /// false pauses the plan (no more expected payments), true resumes it
     pub active: Option<bool>,
+    /// Whose payment it is: a person's code or name; "all" — shared by the family
+    #[serde(rename = "for")]
+    pub for_whom: Option<String>,
 }

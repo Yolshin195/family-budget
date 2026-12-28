@@ -12,7 +12,7 @@ use kernel::error::AppResult;
 use utoipa::OpenApi;
 use uuid::Uuid;
 
-use crate::dto::{OccurrenceDto, PlanDto, PlanInput, RangeQuery};
+use crate::dto::{OccurrenceDto, PlanDto, PlanInput, RangeQuery, TrashedPlanDto};
 use crate::service::PlanningService;
 
 type Svc = State<Arc<PlanningService>>;
@@ -20,6 +20,8 @@ type Svc = State<Arc<PlanningService>>;
 pub fn router(service: Arc<PlanningService>) -> Router {
     Router::new()
         .route("/plans", get(list).post(create))
+        .route("/plans/trash", get(trash))
+        .route("/plans/{id}/restore", post(restore))
         .route("/plans/{id}", get(get_one).put(update).delete(delete))
         .route("/plans/{id}/skips/{date}", post(skip).delete(unskip))
         .route("/occurrences", get(occurrences))
@@ -28,8 +30,8 @@ pub fn router(service: Arc<PlanningService>) -> Router {
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(create, list, get_one, update, delete, occurrences, skip, unskip),
-    components(schemas(PlanInput, PlanDto, OccurrenceDto)),
+    paths(create, list, get_one, update, delete, trash, restore, occurrences, skip, unskip),
+    components(schemas(PlanInput, PlanDto, TrashedPlanDto, OccurrenceDto)),
     tags((name = "Планирование", description = "Плановые и регулярные операции, вхождения в календаре"))
 )]
 pub struct ApiDoc;
@@ -79,9 +81,22 @@ pub async fn update(
 }
 
 #[utoipa::path(delete, path = "/api/planning/plans/{id}", tag = "Планирование", params(("id" = Uuid, Path)),
-    responses((status = 204, description = "План удалён"), (status = 404, description = "Не найден")), security(("bearer_auth" = [])))]
+    responses((status = 204, description = "План в корзине"), (status = 404, description = "Не найден")), security(("bearer_auth" = [])))]
 pub async fn delete(State(svc): Svc, Extension(s): Extension<Scope>, Path(id): Path<Uuid>) -> AppResult<StatusCode> {
-    svc.delete(s.project_id, id).await?;
+    svc.delete(s.project_id, s.user_id, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(get, path = "/api/planning/plans/trash", tag = "Планирование",
+    responses((status = 200, body = Vec<TrashedPlanDto>, description = "Удалённые планы, последние — сначала")), security(("bearer_auth" = [])))]
+pub async fn trash(State(svc): Svc, Extension(s): Extension<Scope>) -> AppResult<Json<Vec<TrashedPlanDto>>> {
+    Ok(Json(svc.trashed(s.project_id).await?))
+}
+
+#[utoipa::path(post, path = "/api/planning/plans/{id}/restore", tag = "Планирование", params(("id" = Uuid, Path)),
+    responses((status = 204, description = "План возвращён из корзины"), (status = 404, description = "В корзине его нет")), security(("bearer_auth" = [])))]
+pub async fn restore(State(svc): Svc, Extension(s): Extension<Scope>, Path(id): Path<Uuid>) -> AppResult<StatusCode> {
+    svc.restore(s.project_id, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

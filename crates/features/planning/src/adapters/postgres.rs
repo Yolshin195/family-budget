@@ -1,20 +1,20 @@
 //! Исходящий адаптер: PostgreSQL (таблицы `fb_plans`, `fb_plan_skips`).
 
 use async_trait::async_trait;
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use kernel::error::{AppError, AppResult};
 use kernel::i18n::Lang;
 use rust_decimal::Decimal;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::domain::{Name, Plan, Recurrence};
+use crate::domain::{Name, Plan, Recurrence, TrashedPlan};
 use crate::ports::PlanRepository;
 
 macro_rules! columns {
     () => {
         "id, project_id, name, name_lang, name_ru, name_en, name_th, tx_kind, account_code, category_code, \
-                       amount, recurrence, interval_n, start_on, end_on, active, created_by, to_account_code, series_id, effective_from"
+                       amount, recurrence, interval_n, start_on, end_on, active, created_by, to_account_code, series_id, effective_from, for_person_code"
     };
 }
 
@@ -50,6 +50,15 @@ struct Row {
     created_by: Uuid,
     series_id: Uuid,
     effective_from: Option<NaiveDate>,
+    for_person_code: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct TrashedRow {
+    #[sqlx(flatten)]
+    plan: Row,
+    deleted_at: DateTime<Utc>,
+    deleted_by: Option<Uuid>,
 }
 
 impl TryFrom<Row> for Plan {
@@ -80,6 +89,7 @@ impl TryFrom<Row> for Plan {
             created_by: r.created_by,
             series_id: r.series_id,
             effective_from: r.effective_from,
+            for_person_code: r.for_person_code,
         })
     }
 }
@@ -88,7 +98,7 @@ async fn insert<'e>(db: impl sqlx::PgExecutor<'e>, p: &Plan) -> AppResult<()> {
     sqlx::query(concat!(
         "INSERT INTO fb_plans (",
         columns!(),
-        ") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)"
+        ") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)"
     ))
     .bind(p.id)
     .bind(p.project_id)
@@ -110,6 +120,7 @@ async fn insert<'e>(db: impl sqlx::PgExecutor<'e>, p: &Plan) -> AppResult<()> {
     .bind(&p.to_account_code)
     .bind(p.series_id)
     .bind(p.effective_from)
+    .bind(&p.for_person_code)
     .execute(db)
     .await?;
     Ok(())
@@ -119,7 +130,8 @@ async fn update<'e>(db: impl sqlx::PgExecutor<'e>, p: &Plan) -> AppResult<()> {
     let res = sqlx::query(
         "UPDATE fb_plans SET name=$3, name_lang=$4, name_ru=$5, name_en=$6, name_th=$7, tx_kind=$8, account_code=$9, \
          category_code=$10, amount=$11, recurrence=$12, interval_n=$13, start_on=$14, end_on=$15, active=$16, \
-         to_account_code=$17, effective_from=$18 WHERE project_id=$1 AND id=$2",
+         to_account_code=$17, effective_from=$18, for_person_code=$19 \
+         WHERE project_id=$1 AND id=$2 AND deleted_at IS NULL",
     )
     .bind(p.project_id)
     .bind(p.id)
@@ -139,6 +151,7 @@ async fn update<'e>(db: impl sqlx::PgExecutor<'e>, p: &Plan) -> AppResult<()> {
     .bind(p.active)
     .bind(&p.to_account_code)
     .bind(p.effective_from)
+    .bind(&p.for_person_code)
     .execute(db)
     .await?;
     if res.rows_affected() == 0 {
@@ -166,31 +179,87 @@ impl PlanRepository for PostgresPlanRepository {
     }
 
     async fn find(&self, project_id: Uuid, id: Uuid) -> AppResult<Option<Plan>> {
-        let row: Option<Row> =
-            sqlx::query_as(concat!("SELECT ", columns!(), " FROM fb_plans WHERE project_id=$1 AND id=$2"))
-                .bind(project_id)
-                .bind(id)
-                .fetch_optional(&self.pool)
-                .await?;
+        let row: Option<Row> = sqlx::query_as(concat!(
+            "SELECT ",
+            columns!(),
+            " FROM fb_plans WHERE project_id=$1 AND id=$2 AND deleted_at IS NULL"
+        ))
+        .bind(project_id)
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
         row.map(Plan::try_from).transpose()
     }
 
     async fn list(&self, project_id: Uuid) -> AppResult<Vec<Plan>> {
-        let rows: Vec<Row> =
-            sqlx::query_as(concat!("SELECT ", columns!(), " FROM fb_plans WHERE project_id=$1 ORDER BY start_on, id"))
-                .bind(project_id)
-                .fetch_all(&self.pool)
-                .await?;
+        let rows: Vec<Row> = sqlx::query_as(concat!(
+            "SELECT ",
+            columns!(),
+            " FROM fb_plans WHERE project_id=$1 AND deleted_at IS NULL ORDER BY start_on, id"
+        ))
+        .bind(project_id)
+        .fetch_all(&self.pool)
+        .await?;
         rows.into_iter().map(Plan::try_from).collect()
     }
 
-    async fn delete(&self, project_id: Uuid, id: Uuid) -> AppResult<bool> {
-        let res = sqlx::query("DELETE FROM fb_plans WHERE project_id=$1 AND id=$2")
-            .bind(project_id)
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
+    async fn trash(&self, project_id: Uuid, id: Uuid, by: Uuid) -> AppResult<bool> {
+        let res = sqlx::query(
+            "UPDATE fb_plans SET deleted_at=now(), deleted_by=$3 WHERE project_id=$1 AND id=$2 AND deleted_at IS NULL",
+        )
+        .bind(project_id)
+        .bind(id)
+        .bind(by)
+        .execute(&self.pool)
+        .await?;
         Ok(res.rows_affected() > 0)
+    }
+
+    async fn restore(&self, project_id: Uuid, id: Uuid) -> AppResult<bool> {
+        let res = sqlx::query(
+            "UPDATE fb_plans SET deleted_at=NULL, deleted_by=NULL \
+             WHERE project_id=$1 AND id=$2 AND deleted_at IS NOT NULL",
+        )
+        .bind(project_id)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn trashed(&self, project_id: Uuid) -> AppResult<Vec<TrashedPlan>> {
+        let rows: Vec<TrashedRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            columns!(),
+            ", deleted_at, deleted_by FROM fb_plans WHERE project_id=$1 AND deleted_at IS NOT NULL \
+             ORDER BY deleted_at DESC, id"
+        ))
+        .bind(project_id)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|r| Ok(TrashedPlan { plan: r.plan.try_into()?, deleted_at: r.deleted_at, deleted_by: r.deleted_by }))
+            .collect()
+    }
+
+    async fn assign(&self, project_id: Uuid, ids: &[Uuid], person: Option<&str>) -> AppResult<u64> {
+        let res = sqlx::query(
+            "UPDATE fb_plans SET for_person_code=$3 WHERE project_id=$1 AND id = ANY($2) AND deleted_at IS NULL",
+        )
+        .bind(project_id)
+        .bind(ids)
+        .bind(person)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected())
+    }
+
+    async fn uses_category(&self, project_id: Uuid, code: &str) -> AppResult<bool> {
+        Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM fb_plans WHERE project_id=$1 AND category_code=$2)")
+            .bind(project_id)
+            .bind(code)
+            .fetch_one(&self.pool)
+            .await?)
     }
 
     async fn skips(&self, project_id: Uuid, from: NaiveDate, to: NaiveDate) -> AppResult<Vec<(Uuid, NaiveDate)>> {

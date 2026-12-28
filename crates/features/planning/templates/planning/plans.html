@@ -2,36 +2,60 @@
 {% import "macros.html" as m %}
 {% block title %}{{ page.t("plans") }}{% endblock %}
 {% block heading %}{{ page.t("plans") }}{% endblock %}
-{% block actions %}{% if page.can_write() %}<a class="btn-primary" href="/planning/plans/new"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("plus") }}"></use></svg>{{ page.t("add") }}</a>{% endif %}{% endblock %}
+{% block actions %}
+  <a class="btn-ghost" href="/planning/plans/trash"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("trash-2") }}"></use></svg>{{ page.t("trash") }}{% if trash > 0 %} <span class="badge">{{ trash }}</span>{% endif %}</a>
+  {% if page.can_write() %}<a class="btn-primary" href="/planning/plans/new{{ query }}"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("plus") }}"></use></svg>{{ page.t("add") }}</a>{% endif %}
+{% endblock %}
 {% block content %}
+{% if !chips.is_empty() %}
+<nav class="chips mb-4" aria-label="{{ page.t("for_whom") }}">
+  {% for c in chips %}<a class="chip" href="{{ c.href }}"{% if c.on %} aria-current="true"{% endif %}>{{ c.label }}</a>{% endfor %}
+</nav>
+{% endif %}
 <section class="card">
-{% if plans.is_empty() %}
+{% if filtered_out %}
+  {% call m::empty(page, "search-x", page.t("filter_empty"), page.t("filter_empty_text"), "", "") %}{% endcall %}
+{% else if groups.is_empty() %}
   {% call m::empty(page, "calendar-days", page.t("empty_title"), page.t("empty_text"), "/planning/plans/new", page.t("add")) %}{% endcall %}
-{% else %}
-  <div class="table-wrap">
-  <table class="table">
-    <thead><tr>
-      <th scope="col">{{ page.t("name") }}</th><th scope="col">{{ page.t("category") }}</th><th scope="col">{{ page.t("recurrence") }}</th>
-      <th scope="col">{{ page.t("start_on") }}</th><th scope="col" class="num">{{ page.t("amount") }}</th><th scope="col"><span class="sr-only">{{ page.t("edit") }}</span></th></tr></thead>
-    <tbody>
-    {% for (p, cat, amount, cur) in plans %}
-      <tr{% if !p.active %} class="row-muted"{% endif %}>
-        <td><span class="font-medium">{{ p.title(page.lang) }}</span> {% call m::no_tr(page, p.missing_tr(page.lang)) %}{% endcall %}
-          {% if !p.active %}<span class="badge">{{ page.t("stopped") }}</span>{% endif %}</td>
-        <td class="text-muted">{{ cat }}</td>
-        <td class="text-muted">{{ page.t(p.recurrence) }}{% if p.interval > 1 %} × {{ p.interval }}{% endif %}</td>
-        <td class="text-muted tabular-nums whitespace-nowrap">{{ page.date(p.start_on) }}{% if let Some(e) = p.end_on %} — {{ page.date(e) }}{% endif %}</td>
-        <td class="num font-medium{% if !p.is_expense() && !p.is_transfer() %} text-income{% endif %}">{% if p.is_transfer() %}⇄ {% else if p.is_expense() %}−{% else %}+{% endif %}{{ amount }}<span class="cur">{{ page.cur(cur) }}</span></td>
-        <td class="text-right whitespace-nowrap">{% if page.can_write() %}
-          <form method="post" action="/planning/plans/{{ p.id }}/toggle" class="inline"><input type="hidden" name="_csrf" value="{{ page.csrf() }}">
-            <input type="hidden" name="active" value="{% if p.active %}0{% else %}1{% endif %}">
-            <button class="btn-ghost btn-sm">{% if p.active %}{{ page.t("stop") }}{% else %}{{ page.t("resume") }}{% endif %}</button></form>
-          <a class="btn-ghost btn-sm" href="/planning/plans/{{ p.id }}/edit" aria-label="{{ page.t("edit") }}: {{ p.title(page.lang) }}">{{ page.t("edit") }}</a>{% endif %}</td>
-      </tr>
+{% else if marking %}
+  <form method="post" action="/planning/plans/mark">
+    <input type="hidden" name="_csrf" value="{{ page.csrf() }}"><input type="hidden" name="back" value="{{ list_href }}">
+    <div class="plan-bulk">
+      <label for="mark-for">{{ page.t("mark_hint") }}</label>
+      <select class="input input-sm" id="mark-for" name="for_person_code">
+        {% for x in people %}<option value="{{ x.code }}">{{ x.label }}</option>{% endfor %}
+        <option value="all">{{ page.t("for_all") }}</option>
+      </select>
+      <button class="btn-primary btn-sm">{{ page.t("mark") }}</button>
+      <a class="btn-ghost btn-sm" href="{{ list_href }}">{{ page.t("cancel") }}</a>
+    </div>
+    {% for g in groups %}
+    <h2 class="plan-group">{{ g.title }}</h2>
+    <ul role="list">
+      {% for r in g.rows %}<li{% if !r.p.active %} class="row-muted"{% endif %}><label class="plan-row"><input type="checkbox" name="plan" value="{{ r.p.id }}">{% call row(page, r) %}{% endcall %}</label></li>{% endfor %}
+    </ul>
     {% endfor %}
-    </tbody>
-  </table>
-  </div>
+  </form>
+{% else %}
+  <div class="card-head"><span class="text-sm text-muted">{{ page.t("count") }}: {{ count }}</span>
+    {% if !people.is_empty() %}<a class="btn-ghost btn-sm" href="{{ mark_href }}"><svg class="icon icon-sm" aria-hidden="true"><use href="{{ page.icon("list-checks") }}"></use></svg>{{ page.t("mark_start") }}</a>{% endif %}</div>
+  {% for g in groups %}
+  <h2 class="plan-group">{{ g.title }}</h2>
+  <ul role="list">
+    {% for r in g.rows %}<li{% if !r.p.active %} class="row-muted"{% endif %}>
+      {% if page.can_write() %}<a class="plan-row" href="/planning/plans/{{ r.p.id }}/edit{{ query }}">{% call row(page, r) %}{% endcall %}<svg class="icon icon-sm text-subtle" aria-hidden="true"><use href="{{ page.icon("chevron-right") }}"></use></svg></a>
+      {% else %}<div class="plan-row">{% call row(page, r) %}{% endcall %}</div>{% endif %}</li>{% endfor %}
+  </ul>
+  {% endfor %}
 {% endif %}
 </section>
 {% endblock %}
+
+{# Содержимое строки: название, «чей · категория · повторение», сумма и ближайшая дата. #}
+{% macro row(page, r) %}
+<span class="plan-text"><span class="font-medium">{{ r.p.title(page.lang) }}</span> {% call m::no_tr(page, r.p.missing_tr(page.lang)) %}{% endcall %}
+  {% if !r.p.active %}<span class="badge">{{ page.t("stopped") }}</span>{% endif %}
+  <span class="plan-sub">{{ r.note }}</span></span>
+<span class="plan-side"><span class="amount font-medium{% if !r.p.is_expense() && !r.p.is_transfer() %} text-income{% endif %}">{% if r.p.is_transfer() %}⇄ {% else if r.p.is_expense() %}−{% else %}+{% endif %}{{ r.amount }}<span class="cur">{{ page.cur(r.currency) }}</span></span>
+  {% if !r.due.is_empty() %}<span class="plan-sub{% if r.overdue %} plan-late{% endif %}">{{ r.due }}</span>{% endif %}</span>
+{% endmacro %}

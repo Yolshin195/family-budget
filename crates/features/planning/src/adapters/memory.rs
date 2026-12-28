@@ -7,12 +7,13 @@ use chrono::NaiveDate;
 use kernel::error::{AppError, AppResult};
 use uuid::Uuid;
 
-use crate::domain::Plan;
+use crate::domain::{Plan, TrashedPlan};
 use crate::ports::PlanRepository;
 
 #[derive(Default)]
 pub struct InMemoryPlanRepository {
     plans: Mutex<Vec<Plan>>,
+    trash: Mutex<Vec<TrashedPlan>>,
     skips: Mutex<Vec<(Uuid, Uuid, NaiveDate)>>,
 }
 
@@ -43,12 +44,39 @@ impl PlanRepository for InMemoryPlanRepository {
         Ok(self.plans.lock().unwrap().iter().filter(|p| p.project_id == project_id).cloned().collect())
     }
 
-    async fn delete(&self, project_id: Uuid, id: Uuid) -> AppResult<bool> {
+    async fn trash(&self, project_id: Uuid, id: Uuid, by: Uuid) -> AppResult<bool> {
         let mut rows = self.plans.lock().unwrap();
-        let before = rows.len();
-        rows.retain(|p| !(p.project_id == project_id && p.id == id));
-        self.skips.lock().unwrap().retain(|s| s.1 != id);
-        Ok(rows.len() < before)
+        let Some(i) = rows.iter().position(|p| p.project_id == project_id && p.id == id) else { return Ok(false) };
+        let t = TrashedPlan { plan: rows.remove(i), deleted_at: chrono::Utc::now(), deleted_by: Some(by) };
+        self.trash.lock().unwrap().insert(0, t);
+        Ok(true)
+    }
+
+    async fn restore(&self, project_id: Uuid, id: Uuid) -> AppResult<bool> {
+        let mut trash = self.trash.lock().unwrap();
+        let Some(i) = trash.iter().position(|t| t.plan.project_id == project_id && t.plan.id == id) else {
+            return Ok(false);
+        };
+        self.plans.lock().unwrap().push(trash.remove(i).plan);
+        Ok(true)
+    }
+
+    async fn trashed(&self, project_id: Uuid) -> AppResult<Vec<TrashedPlan>> {
+        Ok(self.trash.lock().unwrap().iter().filter(|t| t.plan.project_id == project_id).cloned().collect())
+    }
+
+    async fn assign(&self, project_id: Uuid, ids: &[Uuid], person: Option<&str>) -> AppResult<u64> {
+        let mut n = 0;
+        for p in self.plans.lock().unwrap().iter_mut().filter(|p| p.project_id == project_id && ids.contains(&p.id)) {
+            p.for_person_code = person.map(Into::into);
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    async fn uses_category(&self, project_id: Uuid, code: &str) -> AppResult<bool> {
+        let on = |p: &Plan| p.project_id == project_id && p.category_code.as_deref() == Some(code);
+        Ok(self.plans.lock().unwrap().iter().any(on) || self.trash.lock().unwrap().iter().any(|t| on(&t.plan)))
     }
 
     async fn skips(&self, project_id: Uuid, from: NaiveDate, to: NaiveDate) -> AppResult<Vec<(Uuid, NaiveDate)>> {
@@ -77,9 +105,11 @@ impl PlanRepository for InMemoryPlanRepository {
 
     async fn purge(&self, project_id: Uuid) -> AppResult<u64> {
         let mut plans = self.plans.lock().unwrap();
-        let n = plans.len();
+        let mut trash = self.trash.lock().unwrap();
+        let n = plans.len() + trash.len();
         plans.retain(|p| p.project_id != project_id);
+        trash.retain(|t| t.plan.project_id != project_id);
         self.skips.lock().unwrap().retain(|s| s.0 != project_id);
-        Ok((n - plans.len()) as u64)
+        Ok((n - plans.len() - trash.len()) as u64)
     }
 }

@@ -1,6 +1,8 @@
 //! Доменная модель «Планирование»: плановые операции, правила повторения, вхождения.
 
-use chrono::{Datelike, Days, Months, NaiveDate};
+use std::collections::BTreeSet;
+
+use chrono::{DateTime, Datelike, Days, Months, NaiveDate, Utc};
 use kernel::code::{normalize, require_text};
 use kernel::i18n::{Lang, Localized};
 use rust_decimal::Decimal;
@@ -88,6 +90,25 @@ pub struct Plan {
     pub series_id: Uuid,
     /// Даты правила раньше этой план не даёт: их оплаты и пропуски остались у прежнего плана серии.
     pub effective_from: Option<NaiveDate>,
+    /// Для кого (код из справочника людей); `None` — «Для всех».
+    pub for_person_code: Option<String>,
+}
+
+/// План в корзине: из календаря и списков он пропал, оплаты и пропуски остались.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrashedPlan {
+    pub plan: Plan,
+    pub deleted_at: DateTime<Utc>,
+    /// Кто удалил.
+    pub deleted_by: Option<Uuid>,
+}
+
+/// Ближайшая нерешённая дата плана.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Due {
+    /// Последняя прошедшая дата осталась без оплаты и пропуска.
+    Overdue(NaiveDate),
+    Next(NaiveDate),
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +124,8 @@ pub struct PlanData {
     pub start_on: NaiveDate,
     pub end_on: Option<NaiveDate>,
     pub active: bool,
+    /// Для кого: `None` — не указано (при правке остаётся прежним), `Some(None)` — «Для всех».
+    pub for_person_code: Option<Option<String>>,
 }
 
 /// Предел вхождений за один расчёт (защита от DAILY на десятилетия).
@@ -128,6 +151,7 @@ impl Plan {
             created_by,
             series_id: id,
             effective_from: None,
+            for_person_code: None,
         };
         p.change(data)?;
         Ok(p)
@@ -194,6 +218,8 @@ impl Plan {
         if d.end_on.is_some_and(|e| e < d.start_on) {
             return Err("end_on: дата окончания раньше даты начала".into());
         }
+        let for_person_code =
+            d.for_person_code.map(|p| p.map(|c| normalize("for_person_code", &c)).transpose()).transpose()?;
         let lang = d.name.lang;
         let tr = |l: Lang, v: Option<String>| if l == lang { None } else { kernel::i18n::clean(v) };
         self.name = Name {
@@ -213,6 +239,9 @@ impl Plan {
         self.start_on = d.start_on;
         self.end_on = d.end_on;
         self.active = d.active;
+        if let Some(code) = for_person_code {
+            self.for_person_code = code;
+        }
         Ok(())
     }
 
@@ -263,6 +292,36 @@ impl Plan {
             k += 1;
         }
         out
+    }
+
+    /// Дней, в которые точно попадает хотя бы одна дата правила.
+    fn span(&self) -> Days {
+        let unit = match self.recurrence {
+            Recurrence::Once | Recurrence::Daily => 1,
+            Recurrence::Weekly => 7,
+            Recurrence::Monthly => 31,
+            Recurrence::Yearly => 366,
+        };
+        Days::new(unit * self.interval as u64 + 1)
+    }
+
+    /// Срок для списка планов: последняя прошедшая дата, если по ней нет решения, иначе ближайшая нерешённая
+    /// с сегодняшнего дня. `solved` — оплаченные и пропущенные даты плана. `None` — ждать больше нечего.
+    pub fn due(&self, today: NaiveDate, solved: &BTreeSet<NaiveDate>) -> Option<Due> {
+        let yesterday = today.pred_opt()?;
+        let since = match self.recurrence {
+            Recurrence::Once => self.start_on.min(yesterday),
+            _ => yesterday.checked_sub_days(self.span()).unwrap_or(NaiveDate::MIN),
+        };
+        if let Some(last) = self.dates(since, yesterday).pop()
+            && !solved.contains(&last)
+        {
+            return Some(Due::Overdue(last));
+        }
+        // Дальше последней решённой даты и начала правила хватит одного шага.
+        let edge = solved.last().copied().unwrap_or(today).max(today).max(self.start_on);
+        let to = edge.checked_add_days(self.span()).unwrap_or(NaiveDate::MAX);
+        self.dates(today, to).into_iter().find(|d| !solved.contains(d)).map(Due::Next)
     }
 
     /// `date` — одна из дат правила.
@@ -362,6 +421,7 @@ mod tests {
                 start_on: start,
                 end_on: None,
                 active: true,
+                for_person_code: None,
             },
         )
         .unwrap()
@@ -409,6 +469,59 @@ mod tests {
         assert_eq!(y.dates(d(2025, 1, 1), d(2025, 12, 31)), vec![d(2025, 2, 28)]);
     }
 
+    /// Список планов: одна понятная дата — пропущенный без решения последний срок или следующий.
+    #[test]
+    fn due_date() {
+        let today = d(2026, 10, 9);
+        let none = BTreeSet::new();
+        let p = plan(Recurrence::Monthly, 1, d(2025, 3, 5));
+        assert_eq!(p.due(today, &none), Some(Due::Overdue(d(2026, 10, 5))), "последний срок, а не самый старый");
+        assert_eq!(p.due(today, &BTreeSet::from([d(2026, 10, 5)])), Some(Due::Next(d(2026, 11, 5))));
+        let ahead = BTreeSet::from([d(2026, 10, 5), d(2026, 11, 5), d(2026, 12, 5)]);
+        assert_eq!(p.due(today, &ahead), Some(Due::Next(d(2027, 1, 5))), "оплачено вперёд");
+        assert_eq!(p.due(d(2026, 10, 5), &BTreeSet::from([d(2026, 9, 5)])), Some(Due::Next(d(2026, 10, 5))));
+        let once = plan(Recurrence::Once, 1, d(2024, 1, 12));
+        assert_eq!(once.due(today, &none), Some(Due::Overdue(d(2024, 1, 12))));
+        assert_eq!(once.due(today, &BTreeSet::from([d(2024, 1, 12)])), None, "ждать больше нечего");
+        assert_eq!(plan(Recurrence::Once, 1, d(2030, 1, 12)).due(today, &none), Some(Due::Next(d(2030, 1, 12))));
+        let far = plan(Recurrence::Yearly, 3, d(2025, 2, 1));
+        assert_eq!(far.due(today, &none), Some(Due::Overdue(d(2025, 2, 1))));
+        assert_eq!(far.due(today, &BTreeSet::from([d(2025, 2, 1)])), Some(Due::Next(d(2028, 2, 1))));
+        let daily = plan(Recurrence::Daily, 1, d(2000, 1, 1));
+        assert_eq!(daily.due(today, &none), Some(Due::Overdue(d(2026, 10, 8))), "ежедневный план за 26 лет");
+        let mut ended = plan(Recurrence::Monthly, 1, d(2026, 1, 5));
+        ended.end_on = Some(d(2026, 9, 30));
+        assert_eq!(ended.due(today, &BTreeSet::from([d(2026, 9, 5)])), None);
+    }
+
+    /// Для кого: не указано — остаётся прежним, «Для всех» — очищает; код приводится к общему виду.
+    #[test]
+    fn recipient_is_kept_until_changed() {
+        let mut p = plan(Recurrence::Monthly, 1, d(2026, 1, 5));
+        let data = |who: Option<Option<&str>>| PlanData {
+            name: p.name.clone(),
+            tx_kind: "EXPENSE".into(),
+            account_code: "card".into(),
+            category_code: Some("rent".into()),
+            to_account_code: None,
+            amount: Decimal::ONE,
+            recurrence: Recurrence::Monthly,
+            interval: 1,
+            start_on: d(2026, 1, 5),
+            end_on: None,
+            active: true,
+            for_person_code: who.map(|w| w.map(Into::into)),
+        };
+        let (set, keep, clear) = (data(Some(Some("anna"))), data(None), data(Some(None)));
+        assert_eq!(p.for_person_code, None, "по умолчанию — для всех");
+        p.change(set).unwrap();
+        assert_eq!(p.for_person_code.as_deref(), Some("ANNA"));
+        p.change(keep).unwrap();
+        assert_eq!(p.for_person_code.as_deref(), Some("ANNA"));
+        p.change(clear).unwrap();
+        assert_eq!(p.for_person_code, None);
+    }
+
     #[test]
     fn statuses() {
         let today = d(2026, 10, 9);
@@ -452,6 +565,7 @@ mod tests {
             start_on: d(2026, 1, 1),
             end_on: None,
             active: true,
+            for_person_code: None,
         };
         assert!(Plan::create(Uuid::nil(), Uuid::nil(), data.clone()).is_err());
         data.name.text = "X".into();

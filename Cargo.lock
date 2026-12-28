@@ -2135,6 +2135,7 @@ dependencies = [
  "askama",
  "async-trait",
  "axum",
+ "axum-extra",
  "chrono",
  "kernel",
  "rust_decimal",

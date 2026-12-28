@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block title %}{{ page.t("trash") }}{% endblock %}
+{% block heading %}{{ page.t("trash") }}{% endblock %}
+{% block content %}
+{% if plans.is_empty() %}
+<section class="card">{% call m::empty(page, "trash-2", page.t("trash_empty"), page.t("trash_empty_text"), "", "") %}{% endcall %}</section>
+{% else %}
+<p class="mb-4 max-w-2xl text-muted">{{ page.t("trash_text") }}</p>
+<ul class="card divide-y divide-line" role="list">
+  {% for x in plans %}
+  <li class="plan-trash">
+    <div class="plan-text"><span class="font-medium">{{ x.t.plan.title(page.lang) }}</span> {% if !x.person.is_empty() %}<span class="badge">{{ x.person }}</span>{% endif %}
+      <span class="plan-sub">{{ x.note }}</span></div>
+    {% if page.can_write() %}<form method="post" action="/planning/plans/{{ x.t.plan.id }}/restore"><input type="hidden" name="_csrf" value="{{ page.csrf() }}">
+      <button class="btn-secondary btn-sm" aria-label="{{ page.t("restore") }}: {{ x.t.plan.title(page.lang) }}"><svg class="icon icon-sm" aria-hidden="true"><use href="{{ page.icon("undo-2") }}"></use></svg>{{ page.t("restore") }}</button></form>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}
