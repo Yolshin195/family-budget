@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block title %}{% if id.is_some() %}{{ page.t("loan.edit_title") }}{% else %}{{ page.t("loan.new") }}{% endif %}{% endblock %}
+{% block heading %}{% if id.is_some() %}{{ page.t("loan.edit_title") }}{% else %}{{ page.t("loan.new") }}{% endif %}{% endblock %}
+{% block content %}
+{% call m::form_alert(error, "name,amount,first_on,count,debt,rows,account_code,category_code,for_person_code") %}{% endcall %}
+<form method="post" class="card card-pad form max-w-2xl" data-form data-loan-form>
+  {# Enter в любом поле сохраняет форму, а не нажимает первую кнопку вида кредита. #}
+  <button class="sr-only" tabindex="-1" aria-hidden="true">{{ page.t("save") }}</button>
+  <input type="hidden" name="_csrf" value="{{ page.csrf() }}"><input type="hidden" name="kind" value="{{ kind.as_str() }}">
+  {% if id.is_none() %}
+  <fieldset class="field"><legend class="label mb-1.5">{{ page.t("loan.which") }}</legend>
+    <div class="chips">{% for k in self.kinds() %}<button class="chip" name="act" value="kind:{{ k.as_str() }}" formnovalidate aria-pressed="{{ kind == k }}">{{ page.t(k.as_str()) }}</button>{% endfor %}</div>
+    <p class="hint">{{ self.hint() }}</p></fieldset>
+  {% endif %}
+  {% call m::i18n_fields(page, "name", page.t("name"), f.name, f.name_lang, f.name_ru, f.name_en, f.name_th, error) %}{% endcall %}
+  {% if self.by_month() %}
+  <fieldset class="field"><legend class="label mb-1.5">{{ page.t("BY_MONTH") }}</legend>
+    <div class="loan-rows">
+      {% for r in rows %}<div class="loan-row"><input class="input" type="date" name="row_on" value="{{ r.on }}" aria-label="{{ page.t("date") }} {{ loop.index }}"><input class="input num" name="row_amount" value="{{ r.amount }}" inputmode="decimal" placeholder="0" aria-label="{{ page.t("amount") }} {{ loop.index }}"><button class="btn-icon" name="act" value="del:{{ loop.index0 }}" formnovalidate aria-label="{{ page.t("loan.row_del") }} {{ loop.index }}"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("x") }}"></use></svg></button></div>
+      {% endfor %}
+    </div>
+    {% call m::err(error, "rows") %}{% endcall %}
+    <div><button class="btn-ghost btn-sm" name="act" value="add" formnovalidate><svg class="icon" aria-hidden="true"><use href="{{ page.icon("plus") }}"></use></svg>{{ page.t("loan.row_add") }}</button></div>
+    <p class="hint">{{ page.t("loan.rows_hint") }}</p></fieldset>
+  {% else %}
+  <div class="grid gap-4 sm:grid-cols-2">
+    <div class="field"><label class="label" for="amount">{% if self.is_card() %}{{ page.t("loan.minimum") }}{% else %}{{ page.t("loan.payment") }}{% endif %}</label>
+      <input class="input num" id="amount" name="amount" value="{{ f.amount }}" inputmode="decimal" required{% call m::aria(error, "amount") %}{% endcall %}>{% call m::err(error, "amount") %}{% endcall %}</div>
+    <div class="field"><label class="label" for="first_on">{% if self.is_card() %}{{ page.t("loan.pay_until") }}{% else %}{{ page.t("loan.next") }}{% endif %}</label>
+      <input class="input" type="date" id="first_on" name="first_on" value="{{ f.first_on }}" required{% call m::aria(error, "first_on") %}{% endcall %}>{% call m::err(error, "first_on") %}{% endcall %}</div>
+    {% if !self.is_card() %}
+    <div class="field"><label class="label" for="count">{{ page.t("loan.left_count") }}</label>
+      <input class="input num" type="number" min="1" max="600" id="count" name="count" value="{{ f.count }}" inputmode="numeric"{% call m::aria(error, "count") %}{% endcall %}>
+      <p class="hint">{% if finished %}{{ page.t("loan.finished_hint") }}{% else %}{{ page.t("loan.count_hint") }}{% endif %}</p>{% call m::err(error, "count") %}{% endcall %}</div>
+    {% endif %}
+    {% if kind.has_debt() %}
+    <div class="field"><label class="label" for="debt">{{ page.t("loan.debt_field") }} <span class="label-note">· {{ page.t("optional") }}</span></label>
+      <input class="input num" id="debt" name="debt" value="{{ f.debt }}" inputmode="decimal"{% call m::aria(error, "debt") %}{% endcall %}>
+      <p class="hint">{{ page.t("loan.debt_hint") }}</p>{% call m::err(error, "debt") %}{% endcall %}</div>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% if !self.is_card() %}
+  <p class="sumline" aria-live="polite" hidden data-loan-total data-full="{{ page.t("loan.js_full") }}" data-monthly="{{ page.t("loan.js_monthly") }}" data-rows="{{ page.t("loan.js_rows") }}" data-empty="{{ page.t("loan.js_empty") }}"></p>
+  {% endif %}
+  <div class="grid gap-4 sm:grid-cols-2">
+    <div class="field"><label class="label" for="account_code">{{ page.t("account") }}</label>
+      <select class="input" id="account_code" name="account_code"{% call m::aria(error, "account_code") %}{% endcall %}>{% for a in accounts %}<option value="{{ a.code }}" {% if f.account_code == a.code %}selected{% endif %}>{{ a.label }} · {{ a.tag }}</option>{% endfor %}</select>
+      {% call m::err(error, "account_code") %}{% endcall %}</div>
+    <div class="field"><label class="label" for="category_code">{{ page.t("category") }}</label>
+      <select class="input" id="category_code" name="category_code" required{% call m::aria(error, "category_code") %}{% endcall %}><option value=""></option>
+        {% for c in categories %}<option value="{{ c.code }}" {% if f.category_code == c.code %}selected{% endif %}>{{ c.indent() }}{{ c.label }}</option>{% endfor %}
+      </select>{% call m::err(error, "category_code") %}{% endcall %}</div>
+    {% if self.choose_person() %}
+    <div class="field"><label class="label" for="for_person_code">{{ page.t("for_whom") }}</label>
+      <select class="input" id="for_person_code" name="for_person_code"{% call m::aria(error, "for_person_code") %}{% endcall %}>
+        <option value="">{{ page.t("for_all") }}</option>
+        {% for x in people %}<option value="{{ x.code }}" {% if self.for_person() == x.code %}selected{% endif %}>{{ x.label }}</option>{% endfor %}
+      </select>
+      <p class="hint">{{ page.t("for_hint") }}</p>{% call m::err(error, "for_person_code") %}{% endcall %}</div>
+    {% endif %}
+  </div>
+  <div class="form-actions">
+    <button class="btn-primary">{{ page.t("save") }}</button>
+    <a href="{{ back }}" class="btn-ghost">{{ page.t("cancel") }}</a>
+    {% if let Some(lid) = id %}<button formaction="/loans/{{ lid }}/delete" formnovalidate class="btn-ghost text-danger ml-auto">
+      <svg class="icon" aria-hidden="true"><use href="{{ page.icon("trash-2") }}"></use></svg>{{ page.t("delete") }}</button>{% endif %}
+  </div>
+</form>
+{% endblock %}

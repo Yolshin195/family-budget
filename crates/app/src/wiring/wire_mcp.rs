@@ -17,8 +17,8 @@ use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use ::mcp::{
-    Account, BudgetLine, BudgetReport, Category, CategoryInfo, Currency, Limit, Name, Occurrence, Person, Place, Plan,
-    PlanDraft, QuickInfo, Rate, Tx, TxDraft, TxFilter, TxItem, TxRef,
+    Account, BudgetLine, BudgetReport, Category, CategoryInfo, Currency, Limit, Loan, LoanDraft, LoanPayment, Name,
+    Occurrence, Person, Place, Plan, PlanDraft, QuickInfo, Rate, Tx, TxDraft, TxFilter, TxItem, TxRef,
 };
 
 pub struct LedgerAdapter(pub Arc<::transactions::Service>);
@@ -293,7 +293,13 @@ impl ::mcp::Plans for PlansAdapter {
             .collect())
     }
 
-    async fn skip(&self, project_id: Uuid, user_id: Uuid, plan_id: Uuid, date: NaiveDate) -> AppResult<()> {
+    async fn skip(
+        &self,
+        project_id: Uuid,
+        user_id: Uuid,
+        plan_id: Uuid,
+        date: NaiveDate,
+    ) -> AppResult<Option<NaiveDate>> {
         self.0.skip(project_id, user_id, plan_id, date).await
     }
 
@@ -308,6 +314,110 @@ impl ::mcp::Plans for PlansAdapter {
     async fn update(&self, project_id: Uuid, id: Uuid, draft: &PlanDraft) -> AppResult<Plan> {
         Ok(plan_from(self.0.update(project_id, id, plan_input(draft)).await?))
     }
+}
+
+#[async_trait]
+impl ::mcp::Loans for PlansAdapter {
+    async fn list(&self, project_id: Uuid, today: NaiveDate) -> AppResult<Vec<Loan>> {
+        Ok(self.0.loans(project_id, today).await?.into_iter().map(|v| loan_from(v, today)).collect())
+    }
+
+    async fn create(&self, project_id: Uuid, user_id: Uuid, draft: &LoanDraft) -> AppResult<Uuid> {
+        self.0.create_loan(project_id, user_id, loan_input(draft)?).await
+    }
+
+    async fn update(&self, project_id: Uuid, id: Uuid, draft: &LoanDraft, today: NaiveDate) -> AppResult<()> {
+        self.0.update_loan(project_id, id, loan_input(draft)?, today).await
+    }
+
+    async fn set_amount(
+        &self,
+        project_id: Uuid,
+        id: Uuid,
+        date: NaiveDate,
+        amount: Decimal,
+        today: NaiveDate,
+    ) -> AppResult<()> {
+        self.0.set_loan_amount(project_id, id, date, amount, today).await
+    }
+
+    async fn close(
+        &self,
+        project_id: Uuid,
+        user_id: Uuid,
+        id: Uuid,
+        on: NaiveDate,
+        paid: Option<Decimal>,
+        today: NaiveDate,
+    ) -> AppResult<()> {
+        self.0.close_loan(project_id, user_id, id, on, paid, today).await
+    }
+
+    async fn reopen(&self, project_id: Uuid, id: Uuid) -> AppResult<()> {
+        self.0.reopen_loan(project_id, id).await
+    }
+}
+
+fn loan_from(v: ::planning::LoanView, today: NaiveDate) -> Loan {
+    let endless = v.endless();
+    let x = v.input(today);
+    let payments = v
+        .payments
+        .iter()
+        .map(|o| {
+            let (amount, currency) = o.shown_amount();
+            LoanPayment {
+                plan_id: o.plan.id,
+                date: o.date,
+                status: o.status.clone(),
+                amount,
+                currency: currency.to_string(),
+                transaction_id: o.transaction_id,
+            }
+        })
+        .collect();
+    Loan {
+        id: v.loan.id,
+        draft: LoanDraft {
+            kind: x.kind.as_str().into(),
+            name: Name { text: x.name, lang: x.name_lang, ru: x.name_ru, en: x.name_en, th: x.name_th },
+            account_code: x.account_code,
+            category_code: x.category_code,
+            for_person_code: x.for_person_code.filter(|c| !c.is_empty()),
+            amount: x.amount,
+            first_on: x.first_on,
+            payments_left: x.count,
+            amounts: x.rows,
+            debt: x.debt,
+            debt_on: None,
+        },
+        currency: v.currency,
+        debt_on: v.loan.debt_on,
+        closed_on: v.loan.closed_on,
+        payments,
+        endless,
+    }
+}
+
+fn loan_input(d: &LoanDraft) -> AppResult<::planning::LoanInput> {
+    Ok(::planning::LoanInput {
+        kind: ::planning::LoanKind::parse(&d.kind)
+            .ok_or_else(|| kernel::error::AppError::Validation(format!("kind: '{}'", d.kind)))?,
+        name: d.name.text.clone(),
+        name_lang: d.name.lang,
+        name_ru: d.name.ru.clone(),
+        name_en: d.name.en.clone(),
+        name_th: d.name.th.clone(),
+        account_code: d.account_code.clone(),
+        category_code: d.category_code.clone(),
+        for_person_code: Some(d.for_person_code.clone().unwrap_or_default()),
+        amount: d.amount,
+        first_on: d.first_on,
+        count: d.payments_left,
+        rows: d.amounts.clone(),
+        debt: d.debt,
+        debt_on: d.debt_on,
+    })
 }
 
 fn name_from(text: String, lang: &str, ru: Option<String>, en: Option<String>, th: Option<String>) -> Name {

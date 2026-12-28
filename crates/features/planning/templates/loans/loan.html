@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% import "loans/list.html" as l %}
+{% block title %}{{ v.plan.title(page.lang) }}{% endblock %}
+{% block heading %}{{ v.plan.title(page.lang) }}{% endblock %}
+{% block actions %}
+  {% if page.can_write() %}
+  {% if v.closed() %}<form method="post" action="/loans/{{ self.id() }}/reopen"><input type="hidden" name="_csrf" value="{{ page.csrf() }}"><button class="btn-secondary"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("undo-2") }}"></use></svg>{{ page.t("loan.reopen") }}</button></form>
+  {% else %}<a class="btn-secondary" href="/loans/{{ self.id() }}/edit"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("pencil") }}"></use></svg>{{ page.t("edit") }}</a>{% endif %}
+  {% endif %}
+{% endblock %}
+{% block content %}
+<p class="loan-top mb-4 text-sm text-muted">{{ kind }} · {{ category }} · {{ account }}
+  {% if !person.is_empty() %}<span class="badge"><svg class="icon icon-sm" aria-hidden="true"><use href="{{ page.icon("users") }}"></use></svg>{{ person }}</span>{% endif %}
+  {% if v.closed() %}<span class="badge">{{ self.closed_note() }}</span>{% endif %}
+  {% call m::no_tr(page, v.plan.missing_tr(page.lang)) %}{% endcall %}</p>
+
+{% if let Some(n) = next %}
+<section class="card card-pad next-card mb-4">
+  <div><p class="plan-sub">{% if n.late %}<span class="text-danger">{{ page.t("OVERDUE") }}</span>, {{ page.t("loan.late_due") }}{% else %}{{ page.t("loan.next") }}{% endif %} {{ page.date(n.date) }}</p>
+    <p class="next-sum">{% call m::amount(page.money(n.amount), page.cur(v.currency)) %}{% endcall %}</p></div>
+  {% if page.can_write() %}
+  <div class="next-acts">
+    <a class="btn-primary" href="{{ n.pay }}"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("check") }}"></use></svg>{{ page.t("pay") }}</a>
+    <form method="post" action="{{ n.skip }}"><input type="hidden" name="_csrf" value="{{ page.csrf() }}"><input type="hidden" name="back" value="{{ back }}">
+      <button class="btn-secondary"{% if !v.endless() %} title="{{ page.t("loan.skip_hint") }}"{% endif %}><svg class="icon" aria-hidden="true"><use href="{{ page.icon("skip-forward") }}"></use></svg>{{ page.t("skip") }}</button></form>
+  </div>
+  {% if !v.endless() %}<p class="hint w-full">{{ page.t("loan.skip_hint") }}</p>{% endif %}
+  {% endif %}
+</section>
+{% else if !v.closed() %}
+<div class="alert alert-ok mb-4"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("circle-check") }}"></use></svg><span class="grow">{{ page.t("loan.all_paid") }}</span>
+  {% if page.can_write() %}<a class="btn-secondary btn-sm" href="/loans/{{ self.id() }}/close">{{ page.t("loan.close") }}</a>{% endif %}</div>
+{% endif %}
+
+<div class="stats{% if stats.len() != 4 %} stats-loans{% endif %}">
+  {% for s in stats %}<div class="stat"><p class="stat-label">{{ s.label }}</p>
+    <p class="stat-value">{% if let Some((a, c)) = s.amount %}{% call m::amount(page.money(a), page.cur(c)) %}{% endcall %}{% else %}{{ s.text }}{% endif %}</p>
+    {% if let Some((href, text)) = s.link %}{% if page.can_write() %}<p class="stat-note"><a class="link" href="{{ href }}">{{ text }}</a></p>{% endif %}{% else if !s.note.is_empty() %}<p class="stat-note">{{ s.note }}</p>{% endif %}</div>{% endfor %}
+</div>
+{% if self.has_debt() && !v.closed() && page.can_write() %}
+<p class="mb-4 text-sm"><a class="link" href="/loans/{{ self.id() }}/debt">{% if v.loan.debt.is_some() %}{{ page.t("loan.debt_update") }}{% else %}{{ page.t("loan.debt_set") }}{% endif %}</a>
+  {% if v.loan.debt.is_some() && !v.endless() %}<span class="hint">{{ page.t("loan.interest_hint") }}</span>{% endif %}</p>
+{% endif %}
+{% if let Some(b) = bar %}<div class="mb-4">{% call l::bar(page, b) %}{% endcall %}</div>{% endif %}
+
+<section class="card">
+  <div class="card-head"><h2 class="section-title">{{ page.t("loan.payments") }}</h2>
+    {% if all %}<a class="btn-ghost btn-sm" href="{{ back }}">{{ page.t("loan.show_less") }}</a>
+    {% else if more %}<a class="btn-ghost btn-sm" href="{{ back }}?all=1">{{ page.t("loan.show_all") }}{% if !v.endless() %}: {{ v.payments.len() }}{% endif %}</a>{% endif %}</div>
+  {% if rows.is_empty() %}<p class="card-pad text-muted">{{ page.t("loan.no_payments") }}</p>{% else %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th scope="col">{{ page.t("date") }}</th><th scope="col">{{ page.t("loan.status") }}</th><th scope="col" class="num">{{ page.t("amount") }}</th></tr></thead>
+    <tbody>
+      {% for o in rows %}
+      <tr{% if !o.is_open() %} class="row-muted"{% endif %}><td class="tabular-nums">{{ page.date(o.date) }}</td>
+        <td><span class="badge {% if o.status == "PAID" %}badge-income{% else if o.status == "OVERDUE" %}badge-danger{% endif %}">{{ page.t(o.status) }}</span>
+          {% if o.status == "SKIPPED" && !v.closed() && page.can_write() %}<form class="inline" method="post" action="/planning/occurrence/{{ o.plan.id }}/{{ o.date }}/unskip"><input type="hidden" name="_csrf" value="{{ page.csrf() }}"><input type="hidden" name="back" value="{{ back }}"><button class="link text-sm" aria-label="{{ page.t("restore") }}: {{ page.date(o.date) }}">{{ page.t("restore") }}</button></form>{% endif %}</td>
+        <td class="num font-medium">{% if o.is_open() && page.can_write() %}<a class="link" href="/loans/{{ self.id() }}/amount/{{ o.date }}" aria-label="{{ page.t("loan.amount_change") }} {{ page.date(o.date) }}">{% call m::amount(page.money(o.plan.amount), page.cur(o.currency)) %}{% endcall %}</a>
+          {% else if let Some(tx) = o.transaction_id %}<a href="/transactions/{{ tx }}/edit">{% call m::amount(page.money(o.shown_amount().0), page.cur(o.shown_amount().1)) %}{% endcall %}</a>
+          {% else %}{% call m::amount(page.money(o.plan.amount), page.cur(o.currency)) %}{% endcall %}{% endif %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table></div>{% endif %}
+</section>
+{% if !v.closed() && page.can_write() && next.is_some() %}
+<p class="hint mt-3">{{ page.t("loan.amount_hint") }}</p>
+<div class="form-actions mt-4"><a class="btn-ghost" href="/loans/{{ self.id() }}/close"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("circle-check") }}"></use></svg>{{ page.t("loan.close") }}</a></div>
+{% endif %}
+{% endblock %}

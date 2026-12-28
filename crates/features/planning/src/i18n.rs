@@ -111,9 +111,9 @@ pub fn dict(key: &str) -> Option<Tr> {
         ),
         "trash" => ("Корзина", "Trash", "ถังขยะ"),
         "trash_text" => (
-            "Удалённые планы. Вернуть можно в любой момент, прошлые оплаты никуда не пропадают.",
-            "Deleted plans. You can restore them at any time; past payments are never lost.",
-            "แผนที่ลบแล้ว กู้คืนได้ทุกเมื่อ การชำระที่ผ่านมาไม่หายไป",
+            "Удалённые планы и кредиты. Вернуть можно в любой момент, прошлые оплаты никуда не пропадают.",
+            "Deleted plans and loans. You can restore them at any time; past payments are never lost.",
+            "แผนและสินเชื่อที่ลบแล้ว กู้คืนได้ทุกเมื่อ การชำระที่ผ่านมาไม่หายไป",
         ),
         "trash_empty" => ("Корзина пуста", "Trash is empty", "ถังขยะว่างเปล่า"),
         "trash_empty_text" => (
@@ -127,6 +127,260 @@ pub fn dict(key: &str) -> Option<Tr> {
         "not_in_trash" => {
             ("Этого плана уже нет в корзине", "This plan is no longer in the trash", "แผนนี้ไม่อยู่ในถังขยะแล้ว")
         }
+        "moved_toast" => (
+            "Платёж пропущен и перенесён в конец срока: {date}",
+            "Payment skipped and moved to the end of the term: {date}",
+            "ข้ามการชำระและย้ายไปท้ายกำหนด: {date}",
+        ),
+        "EQUAL" => ("Равные платежи", "Equal payments", "ผ่อนเท่ากันทุกเดือน"),
+        "BY_MONTH" => ("Суммы по месяцам", "Amounts by month", "ยอดแต่ละเดือน"),
+        "CARD" => ("Кредитная карта", "Credit card", "บัตรเครดิต"),
+        "MORTGAGE" => ("Ипотека", "Mortgage", "สินเชื่อบ้าน"),
+        "loan.title" => ("Кредиты", "Loans", "สินเชื่อ"),
+        "loan.badge" => ("кредит", "loan", "สินเชื่อ"),
+        "loan.more" => ("Подробнее", "Details", "รายละเอียด"),
+        "loan.no_end" => ("без срока", "no end date", "ไม่มีกำหนดสิ้นสุด"),
+        "loan.left_n" => ("осталось платежей: {n}", "payments left: {n}", "เหลือ {n} งวด"),
+        "loan.left_until" => {
+            ("осталось платежей: {n}, до {date}", "payments left: {n}, until {date}", "เหลือ {n} งวด ถึง {date}")
+        }
+        "loan.all_paid_short" => ("всё выплачено", "all paid", "ชำระครบแล้ว"),
+        "loan.monthly" => ("каждый месяц, срок не указан", "every month, term not set", "ทุกเดือน ยังไม่ระบุกำหนด"),
+        "loan.debt_on" => ("долг банку на {date}", "owed to the bank on {date}", "ยอดหนี้ธนาคาร ณ {date}"),
+        "loan.closed_on" => ("закрыт {date}", "closed {date}", "ปิดเมื่อ {date}"),
+        "loan.closed_word" => ("закрыт", "closed", "ปิดเมื่อ"),
+        "loan.paid_word" => ("выплачено", "paid", "ชำระแล้ว"),
+        "loan.count_n" => ("платежей: {n}", "payments: {n}", "{n} งวด"),
+        "loan.count" => ("платежей", "payments", "จำนวนงวด"),
+        "loan.unknown" => ("не указан", "not set", "ยังไม่ระบุ"),
+        "loan.debt" => ("Долг банку", "Owed to the bank", "ยอดหนี้ธนาคาร"),
+        "loan.statement_on" => ("по выписке на {date}", "per statement of {date}", "ตามใบแจ้งยอด ณ {date}"),
+        "loan.from_statement" => ("впишите из выписки", "enter it from the statement", "กรอกจากใบแจ้งยอด"),
+        "loan.left" => ("Осталось платежей на сумму", "Payments left, total", "ยอดที่เหลือต้องชำระ"),
+        "loan.left_note" => {
+            ("без кредитов, у которых нет срока", "excluding loans with no end date", "ไม่รวมสินเชื่อที่ไม่มีกำหนด")
+        }
+        "loan.term" => ("Срок", "Term", "กำหนดเวลา"),
+        "loan.set_term" => ("Вписать срок", "Set the term", "ระบุกำหนด"),
+        "loan.paid" => ("Уже внесено", "Paid so far", "ชำระไปแล้ว"),
+        "loan.last" => ("Последний платёж", "Last payment", "งวดสุดท้าย"),
+        "loan.until" => ("до {date}", "by {date}", "ภายใน {date}"),
+        "loan.minimum" => ("Минимальный платёж", "Minimum payment", "ยอดชำระขั้นต่ำ"),
+        "loan.payment" => ("Платёж", "Payment", "ยอดผ่อนต่อเดือน"),
+        "loan.pay_until" => ("Платить до", "Pay by", "ชำระภายใน"),
+        "loan.next" => ("Ближайший платёж", "Next payment", "งวดถัดไป"),
+        "loan.next_short" => ("платёж", "due", "ครบกำหนด"),
+        "loan.was_due" => ("просрочен, срок был", "overdue, was due", "เลยกำหนด ครบกำหนดเมื่อ"),
+        "loan.late_due" => ("срок был", "was due", "ครบกำหนดเมื่อ"),
+        "loan.still_to_pay" => ("ещё к оплате", "still to pay", "ยังต้องจ่าย"),
+        "loan.empty" => ("Кредитов пока нет", "No loans yet", "ยังไม่มีสินเชื่อ"),
+        "loan.empty_text" => (
+            "Добавьте рассрочку, карту или ипотеку: платежи сами встанут в календарь, а здесь будет видно, сколько осталось.",
+            "Add an instalment plan, a card or a mortgage: payments go into the calendar by themselves, and you'll see here how much is left.",
+            "เพิ่มการผ่อนชำระ บัตร หรือสินเชื่อบ้าน งวดชำระจะเข้าปฏิทินเอง และเห็นยอดที่เหลือได้ที่นี่",
+        ),
+        "loan.add" => ("Добавить кредит", "Add a loan", "เพิ่มสินเชื่อ"),
+        "loan.filter_empty" => ("Здесь кредитов нет", "No loans here", "ไม่มีสินเชื่อที่นี่"),
+        "loan.filter_empty_text" => (
+            "По этому фильтру ничего не нашлось. Выберите «Все», чтобы увидеть остальные.",
+            "Nothing matches this filter. Choose “All” to see the others.",
+            "ไม่พบรายการตามตัวกรองนี้ เลือก “ทั้งหมด” เพื่อดูรายการอื่น",
+        ),
+        "loan.closed" => ("Закрытые", "Closed", "ปิดแล้ว"),
+        "loan.bar_paid" => ("Оплачено", "Paid", "ชำระแล้ว"),
+        "loan.bar_of" => ("из", "of", "จาก"),
+        "loan.new" => ("Новый кредит", "New loan", "สินเชื่อใหม่"),
+        "loan.edit_title" => ("Изменить кредит", "Edit loan", "แก้ไขสินเชื่อ"),
+        "loan.which" => ("Какой кредит", "What kind of loan", "ประเภทสินเชื่อ"),
+        "loan.hint_equal" => (
+            "Машина, телефон, техника: каждый месяц одна и та же сумма.",
+            "A car, a phone, appliances: the same amount every month.",
+            "รถ โทรศัพท์ เครื่องใช้ไฟฟ้า: ยอดเท่ากันทุกเดือน",
+        ),
+        "loan.hint_by_month" => (
+            "Покупки, которые магазин собирает в один счёт: каждый месяц сумма своя.",
+            "Purchases a store collects into one bill: a different amount each month.",
+            "การซื้อที่ร้านรวมเป็นบิลเดียว: ยอดต่างกันในแต่ละเดือน",
+        ),
+        "loan.hint_card" => (
+            "Срока нет: есть минимальный платёж и долг из выписки.",
+            "No end date: there is a minimum payment and the balance from the statement.",
+            "ไม่มีกำหนดสิ้นสุด: มียอดชำระขั้นต่ำและยอดหนี้จากใบแจ้งยอด",
+        ),
+        "loan.hint_mortgage" => (
+            "Платёж, срок и отдельно долг банку: он уменьшается медленнее, чем сумма платежей.",
+            "A payment, a term and, separately, the debt to the bank: it shrinks more slowly than the sum of payments.",
+            "ยอดผ่อน กำหนดเวลา และยอดหนี้ธนาคารแยกต่างหาก ซึ่งลดช้ากว่ายอดที่ชำระ",
+        ),
+        "loan.left_count" => ("Осталось платежей", "Payments left", "จำนวนงวดที่เหลือ"),
+        "loan.count_hint" => (
+            "Не знаете? Оставьте пустым, впишете позже.",
+            "Don't know? Leave it empty and fill it in later.",
+            "ไม่ทราบ? เว้นว่างไว้แล้วค่อยกรอกภายหลัง",
+        ),
+        "loan.finished_hint" => (
+            "Все платежи внесены. Впишите, сколько ещё осталось, если срок продлили.",
+            "All payments are made. Enter how many are left if the term was extended.",
+            "ชำระครบแล้ว หากขยายเวลาให้กรอกจำนวนงวดที่เหลือ",
+        ),
+        "loan.debt_field" => ("Долг из выписки", "Balance from the statement", "ยอดหนี้จากใบแจ้งยอด"),
+        "loan.debt_hint" => ("Можно вписать позже.", "You can enter it later.", "กรอกภายหลังได้"),
+        "loan.row_add" => ("Добавить месяц", "Add a month", "เพิ่มเดือน"),
+        "loan.row_del" => ("Убрать месяц", "Remove month", "ลบเดือน"),
+        "loan.rows_hint" => (
+            "Число месяца у всех платежей одно. Месяц без платежа просто уберите.",
+            "All payments fall on the same day of the month. If a month has no payment, just remove it.",
+            "ทุกงวดตรงกับวันที่เดียวกันของเดือน เดือนที่ไม่มีการชำระให้ลบออก",
+        ),
+        "loan.js_full" => (
+            "{n} × {a} = {sum}, последний платёж {date}",
+            "{n} × {a} = {sum}, last payment {date}",
+            "{n} × {a} = {sum} งวดสุดท้าย {date}",
+        ),
+        "loan.js_monthly" => (
+            "Каждый месяц {a}. Остаток появится, когда впишете число платежей.",
+            "Every month {a}. The remaining sum appears once you enter the number of payments.",
+            "ทุกเดือน {a} ยอดคงเหลือจะแสดงเมื่อกรอกจำนวนงวด",
+        ),
+        "loan.js_rows" => (
+            "Всего {sum}, платежей: {n}, последний {date}",
+            "Total {sum}, payments: {n}, last on {date}",
+            "รวม {sum} จำนวน {n} งวด งวดสุดท้าย {date}",
+        ),
+        "loan.js_empty" => (
+            "Впишите сумму, итог посчитается сам.",
+            "Enter the amount and the total is calculated for you.",
+            "กรอกจำนวนเงินแล้วระบบจะคำนวณยอดรวมให้",
+        ),
+        "loan.added" => (
+            "Кредит добавлен, платежи уже в календаре",
+            "Loan added, payments are in the calendar",
+            "เพิ่มสินเชื่อแล้ว งวดชำระอยู่ในปฏิทิน",
+        ),
+        "loan.added_no_term" => (
+            "Кредит добавлен. Срок можно вписать позже",
+            "Loan added. You can set the term later",
+            "เพิ่มสินเชื่อแล้ว ระบุกำหนดภายหลังได้",
+        ),
+        "loan.trashed" => ("Кредит в корзине", "Loan moved to trash", "ย้ายสินเชื่อไปถังขยะแล้ว"),
+        "loan.payments" => ("Платежи", "Payments", "งวดชำระ"),
+        "loan.no_payments" => ("Платежей пока нет.", "No payments yet.", "ยังไม่มีงวดชำระ"),
+        "loan.status" => ("Статус", "Status", "สถานะ"),
+        "loan.show_all" => ("Показать все", "Show all", "แสดงทั้งหมด"),
+        "loan.show_less" => ("Свернуть", "Show less", "ย่อ"),
+        "loan.skip_hint" => (
+            "Пропущенный платёж перенесётся в конец срока.",
+            "A skipped payment moves to the end of the term.",
+            "งวดที่ข้ามจะย้ายไปท้ายกำหนด",
+        ),
+        "loan.all_paid" => (
+            "Все платежи внесены. Если срок продлили, нажмите «Изменить».",
+            "All payments are made. If the term was extended, press “Edit”.",
+            "ชำระครบทุกงวดแล้ว หากขยายเวลาให้กด “แก้ไข”",
+        ),
+        "loan.debt_update" => {
+            ("Обновить долг из выписки", "Update the balance from the statement", "อัปเดตยอดหนี้จากใบแจ้งยอด")
+        }
+        "loan.debt_set" => ("Вписать долг из выписки", "Enter the balance from the statement", "กรอกยอดหนี้จากใบแจ้งยอด"),
+        "loan.interest_hint" => (
+            "Сумма платежей больше долга: в неё входят проценты.",
+            "The sum of payments is larger than the debt: it includes interest.",
+            "ยอดผ่อนรวมมากกว่ายอดหนี้เพราะรวมดอกเบี้ย",
+        ),
+        "loan.debt_text" => (
+            "Сумма, которую банк показывает сегодня. На платежи она не влияет.",
+            "The amount the bank shows today. It does not affect the payments.",
+            "ยอดที่ธนาคารแสดงวันนี้ ไม่มีผลต่องวดชำระ",
+        ),
+        "loan.debt_amount" => ("Сумма из выписки", "Amount from the statement", "ยอดจากใบแจ้งยอด"),
+        "loan.debt_date" => ("На дату", "As of", "ณ วันที่"),
+        "loan.debt_saved" => ("Долг обновлён", "Balance updated", "อัปเดตยอดหนี้แล้ว"),
+        "loan.amount_title" => ("Платёж за {date}", "Payment for {date}", "งวดวันที่ {date}"),
+        "loan.amount_text" => ("Изменится только этот месяц.", "Only this month will change.", "เปลี่ยนเฉพาะเดือนนี้"),
+        "loan.amount_change" => ("Изменить сумму за", "Change the amount for", "แก้ไขยอดของ"),
+        "loan.amount_hint" => (
+            "Нажмите на сумму, чтобы поправить один месяц. Остальные не изменятся.",
+            "Click an amount to correct one month. The others stay the same.",
+            "กดที่จำนวนเงินเพื่อแก้ไขเดือนเดียว เดือนอื่นไม่เปลี่ยน",
+        ),
+        "loan.amount_saved" => ("Сумма изменена", "Amount changed", "แก้ไขยอดแล้ว"),
+        "loan.close" => ("Закрыть кредит", "Close the loan", "ปิดสินเชื่อ"),
+        "loan.close_title" => ("Закрыть кредит?", "Close the loan?", "ปิดสินเชื่อหรือไม่"),
+        "loan.close_text_left" => (
+            "Останется платежей: {n} на {sum}. Они уйдут из календаря, а история оплат сохранится.",
+            "Payments left: {n}, {sum}. They will leave the calendar; the payment history stays.",
+            "งวดที่เหลือ {n} งวด รวม {sum} จะออกจากปฏิทิน ประวัติการชำระยังอยู่",
+        ),
+        "loan.close_text_endless" => (
+            "Будущие платежи уйдут из календаря, а история оплат сохранится.",
+            "Future payments will leave the calendar; the payment history stays.",
+            "งวดในอนาคตจะออกจากปฏิทิน ประวัติการชำระยังอยู่",
+        ),
+        "loan.close_text_done" => (
+            "Кредит уйдёт в «Закрытые», история оплат сохранится.",
+            "The loan moves to “Closed”; the payment history stays.",
+            "สินเชื่อจะย้ายไป “ปิดแล้ว” ประวัติการชำระยังอยู่",
+        ),
+        "loan.close_date" => ("Дата закрытия", "Closing date", "วันที่ปิด"),
+        "loan.close_amount" => ("Сколько внесли при закрытии", "Paid at closing", "ยอดที่ชำระเมื่อปิด"),
+        "loan.close_amount_hint" => {
+            ("Запишем как обычную оплату.", "It is recorded as an ordinary payment.", "จะบันทึกเป็นการชำระปกติ")
+        }
+        "loan.closed_toast" => ("Кредит закрыт", "Loan closed", "ปิดสินเชื่อแล้ว"),
+        "loan.reopen" => ("Открыть снова", "Reopen", "เปิดอีกครั้ง"),
+        "loan.reopened" => ("Кредит снова открыт", "Loan reopened", "เปิดสินเชื่ออีกครั้งแล้ว"),
+        "err.loan_plan" => (
+            "Это платёж кредита: дату, срок и повторение меняют в разделе «Кредиты»",
+            "This is a loan payment: change its date, term and repetition in “Loans”",
+            "นี่คืองวดสินเชื่อ: แก้ไขวันที่ กำหนด และการทำซ้ำในหน้า “สินเชื่อ”",
+        ),
+        "err.loan_date" => ("Впишите дату", "Enter a valid date", "กรอกวันที่ให้ถูกต้อง"),
+        "err.loan_amount" => {
+            ("Сумма должна быть больше нуля", "The amount must be greater than zero", "จำนวนเงินต้องมากกว่าศูนย์")
+        }
+        "err.loan_debt" => ("Долг не может быть меньше нуля", "The balance cannot be negative", "ยอดหนี้ต้องไม่ติดลบ"),
+        "err.loan_no_debt" => (
+            "У этого кредита долг из выписки не ведётся",
+            "This loan has no statement balance",
+            "สินเชื่อนี้ไม่มียอดหนี้จากใบแจ้งยอด",
+        ),
+        "err.loan_days" => (
+            "Все платежи должны быть одного числа месяца, по одному в месяц",
+            "All payments must fall on the same day, one per month",
+            "ทุกงวดต้องเป็นวันที่เดียวกันของเดือน เดือนละหนึ่งงวด",
+        ),
+        "err.loan_before" => (
+            "Платёж {date} уже оплачен или пропущен: впишите дату позже",
+            "The payment of {date} is already paid or skipped: enter a later date",
+            "งวด {date} ชำระหรือข้ามแล้ว: กรอกวันที่หลังจากนั้น",
+        ),
+        "err.loan_rows" => ("Впишите хотя бы одну сумму", "Enter at least one amount", "กรอกอย่างน้อยหนึ่งยอด"),
+        "err.loan_count" => {
+            ("Число платежей: от 1 до {max}", "Number of payments: from 1 to {max}", "จำนวนงวด: 1 ถึง {max}")
+        }
+        "err.loan_not_open" => (
+            "Платёж {date} уже оплачен, пропущен или его нет",
+            "The payment of {date} is already paid, skipped or does not exist",
+            "งวด {date} ชำระแล้ว ข้ามแล้ว หรือไม่มีอยู่",
+        ),
+        "err.loan_future" => {
+            ("Дата закрытия не может быть в будущем", "The closing date cannot be in the future", "วันที่ปิดต้องไม่เป็นอนาคต")
+        }
+        "err.loan_all_paid" => (
+            "Все платежи уже внесены: запишите эту сумму обычным расходом",
+            "All payments are already made: record this amount as an ordinary expense",
+            "ชำระครบทุกงวดแล้ว: บันทึกยอดนี้เป็นรายจ่ายปกติ",
+        ),
+        "err.loan_closed" => (
+            "Кредит закрыт. Сначала нажмите «Открыть снова»",
+            "The loan is closed. Press “Reopen” first",
+            "สินเชื่อปิดแล้ว กด “เปิดอีกครั้ง” ก่อน",
+        ),
+        "err.loan_moved" => (
+            "Перенесённый платёж {date} или следующий за ним уже оплачен или пропущен: сначала верните его",
+            "The moved payment of {date} or a later one is already paid or skipped: restore that one first",
+            "งวดที่ย้ายไป {date} หรือหลังจากนั้นชำระหรือข้ามแล้ว: กู้คืนงวดนั้นก่อน",
+        ),
         "nav_rates" => ("Курсы валют", "Exchange rates", "อัตราแลกเปลี่ยน"),
         _ => return None,
     })

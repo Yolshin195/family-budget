@@ -246,7 +246,7 @@ impl Plan {
     }
 
     /// k-я дата по правилу (k = 0 — дата начала). `None` — даты не существует (за пределами календаря).
-    fn nth(&self, k: u32) -> Option<NaiveDate> {
+    pub(crate) fn nth(&self, k: u32) -> Option<NaiveDate> {
         let n = k.checked_mul(self.interval)?;
         match self.recurrence {
             Recurrence::Once => (k == 0).then_some(self.start_on),

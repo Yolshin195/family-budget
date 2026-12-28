@@ -355,6 +355,77 @@ async fn plan(
     Ok(s.planning.create(p, by, input).await?.id)
 }
 
+/// Кредиты трёх видов: равные платежи, покупки одним счётом и карта. Прошлый месяц и уже наступившие дни оплачены.
+async fn loans(s: &Services, p: Uuid, me: Uuid, anna: Uuid, codes: (Option<String>, Option<String>)) -> AppResult<()> {
+    let base = |names: (&str, &str, &str), kind, account: &str, category: &str| {
+        let (name, _, name_ru, name_en, name_th) = localized(Lang::Ru, names.0, names.1, names.2);
+        planning::LoanInput {
+            kind,
+            name,
+            name_lang: Lang::Ru,
+            name_ru,
+            name_en,
+            name_th,
+            account_code: account.into(),
+            category_code: category.into(),
+            for_person_code: None,
+            amount: dec("1"),
+            first_on: day(1, 14),
+            count: None,
+            rows: vec![],
+            debt: None,
+            debt_on: None,
+        }
+    };
+    let month = |n: u32, d: u32| day(1, d).checked_add_months(Months::new(n)).unwrap_or_else(|| day(0, d));
+    let bike = planning::LoanInput {
+        amount: dec("1850"),
+        count: Some(24),
+        for_person_code: codes.0,
+        ..base(("Мотобайк", "Motorbike", "มอเตอร์ไซค์"), planning::LoanKind::Equal, "CARD_KBANK", "TRANSPORT")
+    };
+    let shop = planning::LoanInput {
+        rows: ["2340", "1980", "1460", "620"].iter().zip(0..).map(|(a, n)| (month(n, 22), dec(a))).collect(),
+        ..base(
+            ("Покупки к школе", "School shopping", "ซื้อของเข้าโรงเรียน"),
+            planning::LoanKind::ByMonth,
+            "CARD_KBANK",
+            "KIDS",
+        )
+    };
+    let card = planning::LoanInput {
+        amount: dec("900"),
+        first_on: day(1, 27),
+        debt: Some(dec("12400")),
+        debt_on: Some(day(1, 24)),
+        for_person_code: codes.1,
+        ..base(("Карта для дома", "Home card", "บัตรสำหรับบ้าน"), planning::LoanKind::Card, "CARD_SCB", "HOME")
+    };
+    for (input, by, dates) in [
+        (bike, me, vec![(day(1, 14), "1850"), (day(0, 14), "1850")]),
+        (shop, me, vec![(day(1, 22), "2340")]),
+        (card, anna, vec![(day(1, 27), "900")]),
+    ] {
+        let (account, category, name) = (input.account_code.clone(), input.category_code.clone(), input.name.clone());
+        let id = s.planning.create_loan(p, by, input).await?;
+        for (date, amount) in dates {
+            let t = Tx {
+                date,
+                account: &account,
+                kind: "EXPENSE",
+                desc: Some((&name, Lang::Ru)),
+                tr: (None, None, None),
+                lines: vec![(&category, amount, None)],
+                plan: Some((id, date)),
+                place: None,
+                by,
+            };
+            tx(s, p, t).await?;
+        }
+    }
+    Ok(())
+}
+
 async fn limit(s: &Services, p: Uuid, cat: &str, period: &str, amount: &str, from: NaiveDate) -> AppResult<()> {
     s.limits
         .create(
@@ -654,6 +725,8 @@ async fn fill_family(s: &Services, p: Uuid, me: Uuid, anna: Uuid) -> AppResult<(
             s.planning.assign(p, &plans, code).await?;
         }
     }
+
+    loans(s, p, me, anna, (my_code.clone(), anna_code.clone())).await?;
 
     // Прошлый месяц: все планы оплачены (кроме подработки — пропуск), плюс повседневные траты.
     for back in [1u32, 0] {

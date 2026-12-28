@@ -10,7 +10,7 @@
 <ul class="card divide-y divide-line" role="list">
   {% for x in plans %}
   <li class="plan-trash">
-    <div class="plan-text"><span class="font-medium">{{ x.t.plan.title(page.lang) }}</span> {% if !x.person.is_empty() %}<span class="badge">{{ x.person }}</span>{% endif %}
+    <div class="plan-text"><span class="font-medium">{{ x.t.plan.title(page.lang) }}</span> {% if !x.person.is_empty() %}<span class="badge">{{ x.person }}</span>{% endif %} {% if x.t.loan %}<span class="badge badge-accent">{{ page.t("loan.badge") }}</span>{% endif %}
       <span class="plan-sub">{{ x.note }}</span></div>
     {% if page.can_write() %}<form method="post" action="/planning/plans/{{ x.t.plan.id }}/restore"><input type="hidden" name="_csrf" value="{{ page.csrf() }}">
       <button class="btn-secondary btn-sm" aria-label="{{ page.t("restore") }}: {{ x.t.plan.title(page.lang) }}"><svg class="icon icon-sm" aria-hidden="true"><use href="{{ page.icon("undo-2") }}"></use></svg>{{ page.t("restore") }}</button></form>{% endif %}

@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block title %}{{ page.t("loan.title") }}{% endblock %}
+{% block heading %}{{ page.t("loan.title") }}{% endblock %}
+{% block actions %}
+  {% if page.can_write() %}<a class="btn-primary" href="/loans/new{{ query }}"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("plus") }}"></use></svg>{{ page.t("add") }}</a>{% endif %}
+{% endblock %}
+{% block content %}
+{% if !chips.is_empty() %}
+<nav class="chips mb-4" aria-label="{{ page.t("for_whom") }}">
+  {% for c in chips %}<a class="chip" href="{{ c.href }}"{% if c.on %} aria-current="true"{% endif %}>{{ c.label }}</a>{% endfor %}
+</nav>
+{% endif %}
+{% if !missing_rates.is_empty() %}
+<p class="alert alert-warn mb-4"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("circle-alert") }}"></use></svg><span>{{ page.t("missing_rates") }} {{ missing_rates }}. <a class="link" href="/rates">{{ page.t("nav_rates") }}</a></span></p>
+{% endif %}
+{% if filtered_out %}
+<section class="card">{% call m::empty(page, "landmark", page.t("loan.filter_empty"), page.t("loan.filter_empty_text"), "", "") %}{% endcall %}</section>
+{% else if cards.is_empty() && closed.is_empty() %}
+<section class="card">{% call m::empty(page, "landmark", page.t("loan.empty"), page.t("loan.empty_text"), "/loans/new", page.t("loan.add")) %}{% endcall %}</section>
+{% else if !cards.is_empty() %}
+<div class="stats stats-loans">
+  <div class="stat"><p class="stat-label">{{ totals.month }}: {{ page.t("loan.still_to_pay") }}</p><p class="stat-value">{% call m::amount(page.money(totals.to_pay), page.cur(page.session.base_currency)) %}{% endcall %}</p>
+    {% if totals.late > 0 %}<p class="stat-note text-danger">{{ page.t("OVERDUE") }}: {{ totals.late }}</p>{% endif %}</div>
+  <div class="stat"><p class="stat-label">{{ totals.next_month }}</p><p class="stat-value">{% call m::amount(page.money(totals.next_sum), page.cur(page.session.base_currency)) %}{% endcall %}</p>
+    <p class="stat-note">{{ page.t("loan.count") }}: {{ totals.next_count }}</p></div>
+  <div class="stat"><p class="stat-label">{{ page.t("loan.left") }}</p><p class="stat-value">{% call m::amount(page.money(totals.left), page.cur(page.session.base_currency)) %}{% endcall %}</p>
+    {% if totals.endless %}<p class="stat-note">{{ page.t("loan.left_note") }}</p>{% endif %}</div>
+</div>
+<ul class="loans" role="list">
+  {% for c in cards %}
+  <li class="card card-link loan">
+    <div class="loan-top"><a class="stretched font-semibold" href="/loans/{{ c.v.loan.id }}">{{ c.v.plan.title(page.lang) }}</a> {% call m::no_tr(page, c.v.plan.missing_tr(page.lang)) %}{% endcall %}
+      {% if !c.person.is_empty() %}<span class="badge"><svg class="icon icon-sm" aria-hidden="true"><use href="{{ page.icon("users") }}"></use></svg>{{ c.person }}</span>{% endif %}
+      <span class="loan-kind">{{ c.kind }}</span></div>
+    <div class="loan-two">
+      {% if c.no_debt %}<div><p class="loan-big text-muted">{{ page.t("loan.unknown") }}</p><p class="plan-sub">{{ page.t("loan.debt") }}</p></div>{% endif %}
+      {% for b in c.big %}<div><p class="loan-big">{% call m::amount(page.money(b.amount), page.cur(c.v.currency)) %}{% endcall %}</p><p class="plan-sub">{{ b.note }}</p></div>{% endfor %}
+    </div>
+    {% if let Some(b) = c.bar %}{% call bar(page, b) %}{% endcall %}{% endif %}
+    {% if let Some(n) = c.next %}
+    <div class="loan-next"><span class="occ-dot {% if n.late %}occ-overdue{% else %}occ-expected{% endif %}" aria-hidden="true"></span>
+      <span><span class="font-medium">{% call m::amount(page.money(n.amount), page.cur(c.v.currency)) %}{% endcall %}</span>
+        <span class="plan-sub{% if n.late %} plan-late{% endif %}">{% if n.late %}{{ page.t("loan.was_due") }}{% else %}{{ page.t("loan.next_short") }}{% endif %} {{ page.date(n.date) }}</span></span>
+      {% if page.can_write() %}<a class="btn-secondary btn-sm" href="{{ n.pay }}" aria-label="{{ page.t("pay") }}: {{ c.v.plan.title(page.lang) }}"><svg class="icon" aria-hidden="true"><use href="{{ page.icon("check") }}"></use></svg>{{ page.t("pay") }}</a>{% endif %}</div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if !closed.is_empty() %}
+<details class="disclosure mt-4"{% if cards.is_empty() %} open{% endif %}>
+  <summary><svg class="icon" aria-hidden="true"><use href="{{ page.icon("archive") }}"></use></svg>{{ page.t("loan.closed") }}: {{ closed.len() }}</summary>
+  <ul class="divide-y divide-line" role="list">
+    {% for c in closed %}
+    <li class="loan-closed"><a class="link" href="/loans/{{ c.v.loan.id }}">{{ c.v.plan.title(page.lang) }}</a>{% if !c.person.is_empty() %} <span class="badge">{{ c.person }}</span>{% endif %}
+      <span class="plan-sub">{% if let Some(d) = c.v.loan.closed_on %}{{ page.t("loan.closed_word") }} {{ page.date(d) }}{% endif %}{% for s in c.v.paid_sums() %}{% if loop.first %}, {{ page.t("loan.paid_word") }} {% else %} + {% endif %}{{ page.money(s.1) }} {{ page.cur(s.0) }}{% endfor %}</span></li>
+    {% endfor %}
+  </ul>
+</details>
+{% endif %}
+{% endblock %}
+
+{# Полоса «Оплачено k из n». #}
+{% macro bar(page, b) %}
+<div><svg class="meter-bar loan-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="meter-track" width="100" height="8" rx="4"></rect><rect class="meter-fill" width="{{ b.width() }}" height="8" rx="4"></rect></svg>
+  <p class="plan-sub mt-1">{{ page.t("loan.bar_paid") }} {{ b.paid }} {{ page.t("loan.bar_of") }} {{ b.total }}</p></div>
+{% endmacro %}

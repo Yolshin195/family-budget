@@ -11,12 +11,13 @@ use kernel::auth::{
 use kernel::error::{AppError, AppResult};
 use kernel::i18n::Lang;
 use rust_decimal::Decimal;
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::adapters::memory::InMemoryGrantRepository;
 use crate::domain::*;
 use crate::dto::*;
-use crate::ports::{Accounts, Budget, Deps, Directories, Ledger, Limits, Plans, Rates};
+use crate::ports::{Accounts, Budget, Deps, Directories, Ledger, Limits, Loans, Plans, Rates};
 use crate::service::{Assistant, Auth, McpService, Settings, tool_right};
 
 const RESOURCE: &str = "https://budget.test/mcp";
@@ -271,9 +272,9 @@ impl Plans for Arc<FakePlans> {
             transaction_id: None,
         }])
     }
-    async fn skip(&self, _p: Uuid, _u: Uuid, plan_id: Uuid, date: NaiveDate) -> AppResult<()> {
+    async fn skip(&self, _p: Uuid, _u: Uuid, plan_id: Uuid, date: NaiveDate) -> AppResult<Option<NaiveDate>> {
         self.skipped.lock().unwrap().push((plan_id, date));
-        Ok(())
+        Ok(None)
     }
     async fn list(&self, _p: Uuid) -> AppResult<Vec<Plan>> {
         Ok(self.plans.lock().unwrap().clone())
@@ -288,6 +289,85 @@ impl Plans for Arc<FakePlans> {
         let p = plans.iter_mut().find(|p| p.id == id).ok_or_else(|| AppError::NotFound("plan".into()))?;
         p.draft = draft.clone();
         Ok(p.clone())
+    }
+}
+
+/// Кредиты: платёж раз в месяц с первой даты; закрытый платежей не ждёт.
+#[derive(Default)]
+struct FakeLoans {
+    loans: Mutex<Vec<Loan>>,
+    closed_with: Mutex<Vec<Option<Decimal>>>,
+}
+
+fn loan_payments(d: &LoanDraft) -> Vec<LoanPayment> {
+    let rows = match d.kind.as_str() {
+        "BY_MONTH" => d.amounts.clone(),
+        _ => {
+            (0..d.payments_left.unwrap_or(2) as u32).map(|n| (d.first_on + chrono::Months::new(n), d.amount)).collect()
+        }
+    };
+    rows.into_iter()
+        .map(|(date, amount)| LoanPayment {
+            plan_id: plan(),
+            date,
+            status: "EXPECTED".into(),
+            amount,
+            currency: "THB".into(),
+            transaction_id: None,
+        })
+        .collect()
+}
+
+#[async_trait]
+impl Loans for Arc<FakeLoans> {
+    async fn list(&self, _p: Uuid, _today: NaiveDate) -> AppResult<Vec<Loan>> {
+        Ok(self.loans.lock().unwrap().clone())
+    }
+    async fn create(&self, _p: Uuid, _u: Uuid, d: &LoanDraft) -> AppResult<Uuid> {
+        let id = Uuid::new_v4();
+        self.loans.lock().unwrap().push(Loan {
+            id,
+            draft: d.clone(),
+            currency: "THB".into(),
+            debt_on: d.debt_on,
+            closed_on: None,
+            payments: loan_payments(d),
+            endless: d.payments_left.is_none() && d.kind != "BY_MONTH",
+        });
+        Ok(id)
+    }
+    async fn update(&self, _p: Uuid, id: Uuid, d: &LoanDraft, _today: NaiveDate) -> AppResult<()> {
+        let mut loans = self.loans.lock().unwrap();
+        let l = loans.iter_mut().find(|l| l.id == id).unwrap();
+        (l.draft, l.payments, l.debt_on) = (d.clone(), loan_payments(d), d.debt_on);
+        l.endless = d.payments_left.is_none() && d.kind != "BY_MONTH";
+        Ok(())
+    }
+    async fn set_amount(&self, _p: Uuid, id: Uuid, date: NaiveDate, amount: Decimal, _t: NaiveDate) -> AppResult<()> {
+        let mut loans = self.loans.lock().unwrap();
+        let l = loans.iter_mut().find(|l| l.id == id).unwrap();
+        match l.payments.iter_mut().find(|p| p.date == date) {
+            Some(p) => p.amount = amount,
+            None => return Err(AppError::Conflict("no payment".into())),
+        }
+        Ok(())
+    }
+    async fn close(
+        &self,
+        _p: Uuid,
+        _u: Uuid,
+        id: Uuid,
+        on: NaiveDate,
+        paid: Option<Decimal>,
+        _t: NaiveDate,
+    ) -> AppResult<()> {
+        self.closed_with.lock().unwrap().push(paid);
+        self.loans.lock().unwrap().iter_mut().filter(|l| l.id == id).for_each(|l| l.closed_on = Some(on));
+        Ok(())
+    }
+    async fn reopen(&self, _p: Uuid, id: Uuid) -> AppResult<()> {
+        self.loans.lock().unwrap().iter_mut().filter(|l| l.id == id).for_each(|l| l.closed_on = None);
+        Ok(())
     }
 }
 
@@ -611,6 +691,7 @@ struct Env {
     svc: McpService,
     ledger: Arc<FakeLedger>,
     plans: Arc<FakePlans>,
+    loans: Arc<FakeLoans>,
     dirs: Arc<FakeDirs>,
     rates: Arc<FakeRates>,
     limits: Arc<FakeLimits>,
@@ -633,6 +714,7 @@ fn assistants() -> Vec<Assistant> {
 }
 
 fn env() -> Env {
+    let loans = Arc::new(FakeLoans::default());
     let (ledger, plans, accounts, members) = (
         Arc::new(FakeLedger::default()),
         Arc::new(FakePlans::default()),
@@ -647,6 +729,7 @@ fn env() -> Env {
         ledger: Arc::new(ledger.clone()),
         budget: Arc::new(FakeBudget),
         plans: Arc::new(plans.clone()),
+        loans: Arc::new(loans.clone()),
         directories: Arc::new(dirs.clone()),
         rates: Arc::new(rates.clone()),
         limits: Arc::new(limits.clone()),
@@ -662,7 +745,7 @@ fn env() -> Env {
         rate_limit: 600,
     };
     let svc = McpService::new(Arc::new(InMemoryGrantRepository::default()), deps, settings);
-    Env { svc, ledger, plans, dirs, rates, limits, accounts, members, user, project }
+    Env { svc, ledger, plans, loans, dirs, rates, limits, accounts, members, user, project }
 }
 
 impl Env {
@@ -1182,7 +1265,7 @@ async fn list_filters_by_category_subtree_and_text() {
 // ---------------------------------------------------------------- справочники, курсы, лимиты, планы
 
 /// Все инструменты записи справочников, курсов, лимитов и планов.
-const NEW_WRITE_TOOLS: [&str; 10] = [
+const NEW_WRITE_TOOLS: [&str; 15] = [
     "add_currency",
     "update_currency",
     "add_account",
@@ -1193,6 +1276,11 @@ const NEW_WRITE_TOOLS: [&str; 10] = [
     "set_limit",
     "add_plan",
     "update_plan",
+    "add_loan",
+    "update_loan",
+    "set_loan_amount",
+    "close_loan",
+    "reopen_loan",
 ];
 
 fn add_account(code: &str, currency: &str) -> AddAccountArgs {
@@ -1217,7 +1305,7 @@ async fn directory_tools_need_their_right_and_are_hidden_without_it() {
     for t in NEW_WRITE_TOOLS {
         assert!(!e.svc.visible(&c, t), "{t} без права не виден");
     }
-    for t in ["list_rates", "list_limits", "list_plans"] {
+    for t in ["list_rates", "list_limits", "list_plans", "list_loans"] {
         assert!(e.svc.visible(&c, t), "{t} — просмотр");
     }
     let err = e.svc.add_account(&c, add_account("KBANK", "THB")).await.unwrap_err();
@@ -2094,7 +2182,7 @@ fn reading_tools_are_read_only_and_edits_ask_for_confirmation() {
     for (name, read_only, destructive) in crate::adapters::server::tool_hints() {
         if name.starts_with("list_") || name.starts_with("get_") {
             assert!(read_only && !destructive, "{name}: только чтение");
-        } else if name.starts_with("update_") {
+        } else if name.starts_with("update_") || name == "close_loan" {
             assert!(!read_only && destructive, "{name}: Claude спрашивает подтверждение");
         } else {
             assert!(!read_only && !destructive, "{name}: запись без лишних подтверждений");
@@ -2557,4 +2645,115 @@ async fn sms_transactions_are_marked_and_filtered() {
         .await
         .unwrap();
     assert_eq!(out.data["transaction"]["sms"]["link"], "CREATED");
+}
+
+/// Кредиты: добавить, поправить, закрыть и открыть; удаления нет, каждое изменение — в журнале.
+#[tokio::test]
+async fn loans_are_added_changed_and_closed() {
+    let e = env();
+    e.grant(&["read", "planning:write"]).await;
+    let c = e.caller(&e.oauth()).await;
+    let car = || AddLoanArgs {
+        kind: "equal".into(),
+        name: "Car".into(),
+        account: "CARD".into(),
+        category: "CAR".into(),
+        amount: Some("500".into()),
+        next_on: Some("2027-01-15".into()),
+        payments_left: Some(3),
+        for_whom: Some("Pinpan".into()),
+        ..Default::default()
+    };
+    let out = e.svc.add_loan(&c, car()).await.unwrap();
+    assert!(out.summary.contains("3 payments left, 1500 THB in total, until 2027-03-15"), "{}", out.summary);
+    let l = &out.data["loan"];
+    assert_eq!((&l["left"], &l["payments_left"], &l["for"]), (&json!("1500"), &json!(3), &json!("PINPAN")));
+    assert_eq!(l["next"]["plan_id"], json!(plan()), "по нему платят и пропускают");
+    let id = l["id"].as_str().unwrap().to_string();
+
+    let out = e
+        .svc
+        .set_loan_amount(&c, SetLoanAmountArgs { id: id.clone(), date: "2027-02-15".into(), amount: "300".into() })
+        .await
+        .unwrap();
+    assert_eq!(out.data["loan"]["left"], "1300");
+    let change = |a: UpdateLoanArgs| UpdateLoanArgs { id: id.clone(), ..a };
+    let out = e.svc.update_loan(&c, change(UpdateLoanArgs { payments_left: Some(0), ..Default::default() })).await;
+    let l = &out.unwrap().data["loan"];
+    assert!(l["left"].is_null() && l["payments_left"].is_null(), "срок не известен — остаток не выдумываем");
+    assert_eq!((&l["for"], &l["next"]["amount"]), (&json!("PINPAN"), &json!("500")), "остальное прежнее");
+    assert!(e.svc.update_loan(&c, change(UpdateLoanArgs::default())).await.unwrap_err().0.contains("nothing"));
+    let bad = UpdateLoanArgs { debt: Some("1".into()), ..Default::default() };
+    assert!(e.svc.update_loan(&c, change(bad)).await.unwrap_err().0.contains("debt"));
+
+    let one = e.svc.list_loans(&c, ListLoansArgs { id: Some(id.clone()) }).await.unwrap();
+    assert_eq!(one.data["loan"]["payments"].as_array().unwrap().len(), 2);
+    let all = e.svc.list_loans(&c, ListLoansArgs::default()).await.unwrap();
+    assert!(all.data["loans"][0].get("payments").is_none(), "в списке — без всех платежей");
+
+    // Сумма при закрытии — операция: нужно право и на них.
+    let close = |paid: Option<&str>| CloseLoanArgs { id: id.clone(), paid: paid.map(Into::into), ..Default::default() };
+    assert!(e.svc.close_loan(&c, close(Some("900"))).await.unwrap_err().0.contains("transactions:write"));
+    assert!(e.loans.closed_with.lock().unwrap().is_empty());
+    let out = e.svc.close_loan(&c, close(None)).await.unwrap();
+    assert!(!out.data["loan"]["closed_on"].is_null());
+    let out = e.svc.reopen_loan(&c, LoanIdArgs { id: id.clone() }).await.unwrap();
+    assert!(out.data["loan"]["closed_on"].is_null());
+    let missing = Uuid::new_v4().to_string();
+    assert!(e.svc.list_loans(&c, ListLoansArgs { id: Some(missing) }).await.unwrap_err().0.contains("not found"));
+
+    let writes: Vec<String> = e
+        .accounts
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|x| x.0 == "mcp_write")
+        .filter_map(|x| x.1.iter().find(|d| d.0 == "tool").map(|d| d.1.clone()))
+        .collect();
+    assert_eq!(writes, ["add_loan", "set_loan_amount", "update_loan", "close_loan", "reopen_loan"]);
+    e.grant(&["read", "planning:write", "transactions:write"]).await;
+    let c = e.caller(&e.oauth()).await;
+    e.svc.close_loan(&c, close(Some("900"))).await.unwrap();
+    assert_eq!(*e.loans.closed_with.lock().unwrap(), vec![None, Some(d("900"))]);
+}
+
+/// Чего у вида кредита нет, того инструмент не принимает молча.
+#[tokio::test]
+async fn loan_kinds_take_their_own_fields() {
+    let e = env();
+    e.grant(&["read", "planning:write"]).await;
+    let c = e.caller(&e.oauth()).await;
+    let base = |kind: &str| AddLoanArgs {
+        kind: kind.into(),
+        name: "X".into(),
+        account: "CARD".into(),
+        category: "CAR".into(),
+        ..Default::default()
+    };
+    let month = |date: &str, amount: &str| LoanMonth { date: date.into(), amount: amount.into() };
+    let paid =
+        |kind: &str| AddLoanArgs { amount: Some("100".into()), next_on: Some("2027-01-10".into()), ..base(kind) };
+    for (args, field) in [
+        (base("equal"), "amount"),
+        (AddLoanArgs { amount: Some("1".into()), ..base("equal") }, "next_on"),
+        (base("by_month"), "amounts"),
+        (AddLoanArgs { amounts: Some(vec![]), ..paid("by_month") }, "amounts"),
+        (AddLoanArgs { amounts: Some(vec![month("2027-01-10", "1")]), ..paid("equal") }, "amounts"),
+        (AddLoanArgs { amounts: Some(vec![month("", "1")]), ..base("by_month") }, "amounts[0].date"),
+        (AddLoanArgs { payments_left: Some(3), ..paid("card") }, "payments_left"),
+        (AddLoanArgs { debt: Some("5".into()), ..paid("equal") }, "debt"),
+        (base("student"), "kind"),
+    ] {
+        let err = e.svc.add_loan(&c, args).await.unwrap_err().0;
+        assert!(err.contains(field), "{field}: {err}");
+    }
+    assert!(e.loans.loans.lock().unwrap().is_empty());
+    let shop =
+        AddLoanArgs { amounts: Some(vec![month("2027-01-10", "300"), month("2027-02-10", "200")]), ..base("by_month") };
+    assert_eq!(e.svc.add_loan(&c, shop).await.unwrap().data["loan"]["left"], "500");
+    let card = AddLoanArgs { debt: Some("9000".into()), debt_on: Some("2026-12-20".into()), ..paid("card") };
+    let out = e.svc.add_loan(&c, card).await.unwrap().data;
+    assert_eq!((&out["loan"]["debt"], &out["loan"]["debt_on"]), (&json!("9000"), &json!("2026-12-20")));
+    assert!(out["loan"]["left"].is_null());
 }

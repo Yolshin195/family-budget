@@ -158,8 +158,9 @@ pub fn tool_right(name: &str) -> Option<Right> {
         "add_expense" | "add_income" | "add_transfer" | "update_transaction" | "pay_planned" => {
             Right::write("transactions")
         }
-        "skip_planned" | "add_plan" | "update_plan" => Right::write("planning"),
-        "list_plans" => Right::read("planning"),
+        "skip_planned" | "add_plan" | "update_plan" | "add_loan" | "update_loan" | "set_loan_amount" | "close_loan"
+        | "reopen_loan" => Right::write("planning"),
+        "list_plans" | "list_loans" => Right::read("planning"),
         "add_currency" | "update_currency" => Right::write("currencies"),
         "add_account" | "update_account" => Right::write("accounts"),
         "add_category" | "update_category" => Right::write("categories"),
@@ -1066,11 +1067,16 @@ impl McpService {
         let plan_id = Uuid::parse_str(a.plan_id.trim())
             .map_err(|_| ToolError(format!("plan_id: not a plan id: '{}'", a.plan_id)))?;
         let date = parse_date("date", Some(&a.date), today())?;
-        self.deps.plans.skip(caller.project_id, caller.user_id, plan_id, date).await?;
+        let moved = self.deps.plans.skip(caller.project_id, caller.user_id, plan_id, date).await?;
         self.audit_write(caller, "skip_planned", &[("plan", plan_id.to_string()), ("date", date.to_string())]).await;
         Ok(ToolOutput {
-            summary: format!("Skipped the payment of plan {plan_id} scheduled for {date}."),
-            data: json!({"plan_id": plan_id, "date": date, "status": "SKIPPED"}),
+            summary: match moved {
+                Some(to) => format!(
+                    "Skipped the loan payment of plan {plan_id} scheduled for {date}: it moved to the end of the term, {to}."
+                ),
+                None => format!("Skipped the payment of plan {plan_id} scheduled for {date}."),
+            },
+            data: json!({"plan_id": plan_id, "date": date, "status": "SKIPPED", "moved_to": moved}),
         })
     }
 
@@ -1974,6 +1980,305 @@ impl McpService {
             data: json!({"plan": plan_json(&plan, caller.lang)}),
         })
     }
+}
+
+// ---------------------------------------------------------------- кредиты
+
+impl McpService {
+    async fn loan(&self, caller: &Caller, id: Uuid) -> Result<Loan, ToolError> {
+        let list = self.deps.loans.list(caller.project_id, today()).await?;
+        list.into_iter()
+            .find(|l| l.id == id)
+            .ok_or_else(|| ToolError(format!("id: loan {id} not found; call list_loans")))
+    }
+
+    pub async fn list_loans(&self, caller: &Caller, a: ListLoansArgs) -> ToolResult {
+        self.check(caller, Right::read("planning"))?;
+        if let Some(id) = clean(a.id) {
+            let loan = self.loan(caller, parse_id("id", &id)?).await?;
+            return Ok(ToolOutput {
+                summary: loan_text(&loan, caller.lang),
+                data: json!({"loan": loan_json(&loan, caller.lang, true)}),
+            });
+        }
+        let loans = self.deps.loans.list(caller.project_id, today()).await?;
+        let closed = loans.iter().filter(|l| l.closed_on.is_some()).count();
+        Ok(ToolOutput {
+            summary: format!(
+                "{} loans, {closed} closed; amounts in the account currency. `left` is the sum of remaining payments (null when there is no end date), `debt` is what the bank statement showed on debt_on. Pay or skip `next` with pay_planned / skip_planned. Pass id to see all payments of one loan.",
+                loans.len()
+            ),
+            data: json!({"loans": loans.iter().map(|l| loan_json(l, caller.lang, false)).collect::<Vec<_>>()}),
+        })
+    }
+
+    pub async fn add_loan(&self, caller: &Caller, a: AddLoanArgs) -> ToolResult {
+        self.check(caller, Right::write("planning"))?;
+        let kind = parse_choice("kind", &a.kind, &LOAN_KINDS)?;
+        let today = today();
+        let name = self.new_name(caller, &a.name, a.name_lang.as_deref(), a.translations)?;
+        let accounts = self.deps.directories.accounts(caller.project_id).await?;
+        let account_code = find_ref("account", &a.account, &accounts)?.code.clone();
+        let category_code = self.category_of_kind(caller, "EXPENSE", "category", &a.category).await?;
+        let for_person_code = match a.for_whom.as_deref() {
+            Some(w) => person_of(&self.deps.directories.people(caller.project_id).await?, "for", w, None)?,
+            None => None,
+        };
+        let mut draft = LoanDraft {
+            kind,
+            name,
+            account_code,
+            category_code,
+            for_person_code,
+            amount: Decimal::ZERO,
+            first_on: today,
+            payments_left: None,
+            amounts: Vec::new(),
+            debt: None,
+            debt_on: None,
+        };
+        if draft.kind != "BY_MONTH" {
+            if a.amount.is_none() {
+                return Err(ToolError("amount: required, the monthly payment".into()));
+            }
+            if a.next_on.is_none() {
+                return Err(ToolError("next_on: required, the date of the next payment".into()));
+            }
+        } else if a.amounts.is_none() {
+            return Err(ToolError("amounts: required for a by_month loan".into()));
+        }
+        loan_schedule(&mut draft, a.amount, a.next_on, a.payments_left, a.amounts)?;
+        loan_debt(&mut draft, a.debt, a.debt_on)?;
+        let id = self.deps.loans.create(caller.project_id, caller.user_id, &draft).await?;
+        self.audit_write(caller, "add_loan", &[("loan", id.to_string())]).await;
+        let loan = self.loan(caller, id).await?;
+        Ok(ToolOutput {
+            summary: format!("Added a loan; its payments are in the calendar. {}", loan_text(&loan, caller.lang)),
+            data: json!({"loan": loan_json(&loan, caller.lang, false)}),
+        })
+    }
+
+    pub async fn update_loan(&self, caller: &Caller, a: UpdateLoanArgs) -> ToolResult {
+        self.check(caller, Right::write("planning"))?;
+        let id = parse_id("id", &a.id)?;
+        let changes = a.name.is_some()
+            || a.name_lang.is_some()
+            || a.translations.is_some()
+            || a.account.is_some()
+            || a.category.is_some()
+            || a.amount.is_some()
+            || a.next_on.is_some()
+            || a.payments_left.is_some()
+            || a.amounts.is_some()
+            || a.debt.is_some()
+            || a.debt_on.is_some()
+            || a.for_whom.is_some();
+        if !changes {
+            return Err(nothing_to_change());
+        }
+        let old = self.loan(caller, id).await?;
+        let mut d = old.draft.clone();
+        d.name = renamed(caller, &old.draft.name, a.name.as_deref(), a.name_lang.as_deref(), a.translations)?;
+        if let Some(acc) = a.account.as_deref() {
+            let accounts = self.deps.directories.accounts(caller.project_id).await?;
+            d.account_code = find_ref("account", acc, &accounts)?.code.clone();
+        }
+        if let Some(c) = a.category.as_deref() {
+            d.category_code = self.category_of_kind(caller, "EXPENSE", "category", c).await?;
+        }
+        if let Some(w) = a.for_whom.as_deref() {
+            let people = self.deps.directories.people(caller.project_id).await?;
+            let keep: Vec<String> = old.draft.for_person_code.iter().cloned().collect();
+            d.for_person_code = person_of(&people, "for", w, Some(&keep))?;
+        }
+        loan_schedule(&mut d, a.amount, a.next_on, a.payments_left, a.amounts)?;
+        loan_debt(&mut d, a.debt, a.debt_on)?;
+        self.deps.loans.update(caller.project_id, id, &d, today()).await?;
+        self.audit_write(caller, "update_loan", &[("loan", id.to_string())]).await;
+        let loan = self.loan(caller, id).await?;
+        Ok(ToolOutput {
+            summary: format!("Updated the loan. {}", loan_text(&loan, caller.lang)),
+            data: json!({"loan": loan_json(&loan, caller.lang, false)}),
+        })
+    }
+
+    pub async fn set_loan_amount(&self, caller: &Caller, a: SetLoanAmountArgs) -> ToolResult {
+        self.check(caller, Right::write("planning"))?;
+        let id = parse_id("id", &a.id)?;
+        let today = today();
+        let date = parse_date("date", Some(&a.date), today)?;
+        let amount = parse_amount("amount", &a.amount)?;
+        self.deps.loans.set_amount(caller.project_id, id, date, amount, today).await?;
+        self.audit_write(caller, "set_loan_amount", &[("loan", id.to_string()), ("date", date.to_string())]).await;
+        let loan = self.loan(caller, id).await?;
+        Ok(ToolOutput {
+            summary: format!(
+                "The payment of {date} is now {} {}; other months are unchanged. {}",
+                amount.normalize(),
+                loan.currency,
+                loan_text(&loan, caller.lang)
+            ),
+            data: json!({"loan": loan_json(&loan, caller.lang, false)}),
+        })
+    }
+
+    pub async fn close_loan(&self, caller: &Caller, a: CloseLoanArgs) -> ToolResult {
+        self.check(caller, Right::write("planning"))?;
+        let id = parse_id("id", &a.id)?;
+        let today = today();
+        let on = parse_date("closed_on", a.closed_on.as_deref(), today)?;
+        let paid = clean(a.paid).map(|v| parse_amount("paid", &v)).transpose()?;
+        // Сумма при закрытии — операция, а для операций своё право.
+        if paid.is_some() {
+            self.check(caller, Right::write("transactions"))?;
+        }
+        self.deps.loans.close(caller.project_id, caller.user_id, id, on, paid, today).await?;
+        self.audit_write(caller, "close_loan", &[("loan", id.to_string())]).await;
+        let loan = self.loan(caller, id).await?;
+        let recorded = paid
+            .map(|p| format!(" {} {} recorded as the closing payment.", p.normalize(), loan.currency))
+            .unwrap_or_default();
+        Ok(ToolOutput {
+            summary: format!(
+                "Closed the loan '{}' on {on}: no more expected payments, the payment history stays.{recorded} reopen_loan brings it back.",
+                loan.draft.name.show(caller.lang)
+            ),
+            data: json!({"loan": loan_json(&loan, caller.lang, false)}),
+        })
+    }
+
+    pub async fn reopen_loan(&self, caller: &Caller, a: LoanIdArgs) -> ToolResult {
+        self.check(caller, Right::write("planning"))?;
+        let id = parse_id("id", &a.id)?;
+        self.deps.loans.reopen(caller.project_id, id).await?;
+        self.audit_write(caller, "reopen_loan", &[("loan", id.to_string())]).await;
+        let loan = self.loan(caller, id).await?;
+        Ok(ToolOutput {
+            summary: format!("Reopened the loan. {}", loan_text(&loan, caller.lang)),
+            data: json!({"loan": loan_json(&loan, caller.lang, false)}),
+        })
+    }
+}
+
+/// Платёж, дата, срок и суммы по месяцам: что к виду кредита не относится — ошибка, а не тихий пропуск.
+fn loan_schedule(
+    d: &mut LoanDraft,
+    amount: Option<String>,
+    next_on: Option<String>,
+    payments_left: Option<u32>,
+    amounts: Option<Vec<LoanMonth>>,
+) -> Result<(), ToolError> {
+    if d.kind == "BY_MONTH" {
+        if amount.is_some() || next_on.is_some() || payments_left.is_some() {
+            return Err(ToolError("a by_month loan takes only `amounts`: date and amount of every payment".into()));
+        }
+        if let Some(list) = amounts {
+            d.amounts = list
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    if m.date.trim().is_empty() {
+                        return Err(format!("amounts[{i}].date: empty"));
+                    }
+                    Ok((
+                        parse_date(&format!("amounts[{i}].date"), Some(&m.date), d.first_on)?,
+                        parse_amount(&format!("amounts[{i}].amount"), &m.amount)?,
+                    ))
+                })
+                .collect::<Result<_, String>>()?;
+        }
+        return Ok(());
+    }
+    if amounts.is_some() {
+        return Err(ToolError("amounts: only a by_month loan has them; use set_loan_amount for one month".into()));
+    }
+    if let Some(v) = amount {
+        d.amount = parse_amount("amount", &v)?;
+    }
+    if let Some(v) = next_on {
+        d.first_on = parse_date("next_on", Some(&v), d.first_on)?;
+    }
+    if let Some(n) = payments_left {
+        if d.kind == "CARD" {
+            return Err(ToolError("payments_left: a card has no end date".into()));
+        }
+        d.payments_left = Some(n as usize).filter(|n| *n > 0);
+    }
+    Ok(())
+}
+
+fn loan_debt(d: &mut LoanDraft, debt: Option<String>, on: Option<String>) -> Result<(), ToolError> {
+    if (debt.is_some() || on.is_some()) && !matches!(d.kind.as_str(), "CARD" | "MORTGAGE") {
+        return Err(ToolError("debt: only card and mortgage loans have a statement debt".into()));
+    }
+    if let Some(v) = debt {
+        d.debt = match clean(Some(v)) {
+            None => None,
+            Some(v) => Some(parse_money("debt", &v)?),
+        };
+        if d.debt.is_some_and(|x| x < Decimal::ZERO) {
+            return Err(ToolError("debt: cannot be negative".into()));
+        }
+    }
+    d.debt_on = clean(on).map(|v| parse_date("debt_on", Some(&v), today())).transpose()?;
+    Ok(())
+}
+
+fn loan_text(l: &Loan, lang: Lang) -> String {
+    let name = l.draft.name.show(lang);
+    let cur = &l.currency;
+    if let Some(on) = l.closed_on {
+        return format!("'{name}' (id {}) is closed since {on}.", l.id);
+    }
+    let Some(next) = l.open().next() else {
+        return format!("'{name}' (id {}): all payments are made.", l.id);
+    };
+    let left = if l.endless {
+        "no end date".to_string()
+    } else {
+        let sum: Decimal = l.open().map(|p| p.amount).sum();
+        let last = l.open().last().map(|p| p.date).unwrap_or(next.date);
+        format!("{} payments left, {} {cur} in total, until {last}", l.open().count(), sum.normalize())
+    };
+    format!("'{name}' (id {}): next {} {cur} on {}; {left}.", l.id, next.amount.normalize(), next.date)
+}
+
+fn loan_json(l: &Loan, lang: Lang, payments: bool) -> Value {
+    let d = &l.draft;
+    let row = |p: &LoanPayment| {
+        json!({"plan_id": p.plan_id, "date": p.date, "status": p.status, "amount": p.amount, "currency": p.currency,
+               "transaction_id": p.transaction_id})
+    };
+    let mut paid: Vec<(&str, Decimal)> = Vec::new();
+    for p in l.payments.iter().filter(|p| p.status == "PAID") {
+        match paid.iter_mut().find(|x| x.0 == p.currency) {
+            Some(x) => x.1 += p.amount,
+            None => paid.push((&p.currency, p.amount)),
+        }
+    }
+    let left = (!l.endless).then(|| l.open().map(|p| p.amount).sum::<Decimal>());
+    let mut out = json!({
+        "id": l.id,
+        "kind": d.kind,
+        "name": d.name.show(lang),
+        "account": d.account_code,
+        "currency": l.currency,
+        "category": d.category_code,
+        "for": d.for_person_code,
+        "next": l.open().next().map(row),
+        "left": left,
+        "payments_left": (!l.endless).then(|| l.open().count()),
+        "last_on": l.open().last().filter(|_| !l.endless).map(|p| p.date),
+        "paid": paid.iter().map(|(c, a)| json!({"amount": a, "currency": c})).collect::<Vec<_>>(),
+        "payments_made": l.payments.iter().filter(|p| p.status == "PAID").count(),
+        "debt": d.debt,
+        "debt_on": l.debt_on,
+        "closed_on": l.closed_on,
+    });
+    if payments {
+        out["payments"] = l.payments.iter().map(row).collect();
+    }
+    out
 }
 
 fn nothing_to_change() -> ToolError {
