@@ -54,7 +54,9 @@ pub struct Config {
     /// Подпись CSRF-токенов и служебных cookie.
     pub signer: Signer,
     pub oidc: Option<Oidc>,
-    /// Вход без Rauthy под демо-пользователями — только для разработки.
+    /// Вход без Rauthy под демо-пользователями. Есть только в debug-сборке (`cargo run`, тесты):
+    /// в release (а им собирается продакшен, см. Dockerfile) скомпилирован в `false` безусловно,
+    /// поэтому не зависит от строки `APP_ENV` в `.env`.
     pub dev_login: bool,
     /// «Посмотреть демо» на лендинге: вход гостем в демо-проект с ролью VIEWER.
     pub guest_demo: bool,
@@ -127,7 +129,8 @@ impl Config {
         Config {
             env: env_kind,
             signer: Signer::new(secret.as_bytes()),
-            dev_login: !prod && flag("DEV_LOGIN", true),
+            // В release-сборке (продакшен) dev-вход скомпилирован в `false` — не держится на `APP_ENV`.
+            dev_login: cfg!(debug_assertions) && !prod && flag("DEV_LOGIN", true),
             guest_demo: flag("GUEST_DEMO", true),
             swagger: flag("SWAGGER", !prod),
             rate_limit: env::var("RATE_LIMIT_PER_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(600),
