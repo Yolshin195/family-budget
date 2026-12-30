@@ -268,8 +268,11 @@ pub async fn attach_page(State(state): State<WebState>, mut req: Request, next: 
         dict: None,
     };
     // Проект требует 2FA: без второго фактора вместо данных — просьба включить 2FA.
-    // Управление проектами, профиль и выход остаются доступны — чтобы переключиться или включить 2FA.
-    let exempt = ["/projects", "/api/projects", "/profile", "/auth", "/onboarding"].iter().any(|p| path.starts_with(p));
+    // Управление проектами (страницы), профиль и выход остаются доступны — чтобы переключиться или включить 2FA.
+    // REST `/api/projects` в список НЕ входит: без второго фактора он отдавал бы имена проектов, email и роли
+    // участников. Страницы берут список проектов из серверной сессии, а не из этой ручки, поэтому поток
+    // «включить 2FA» не ломается.
+    let exempt = ["/projects", "/profile", "/auth", "/onboarding"].iter().any(|p| path.starts_with(p));
     if page.session.mfa_blocked() && !exempt {
         if path.starts_with("/api") {
             return AppError::Forbidden(

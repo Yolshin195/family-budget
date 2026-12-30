@@ -83,6 +83,15 @@ async fn main() -> anyhow::Result<()> {
     if config.oidc.is_none() {
         eprintln!("Внимание: Rauthy не настроен (OIDC_ISSUER) — вход только «для разработки» (DEV_LOGIN).");
     }
+    // Dev-вход (без пароля под демо-юзерами) существует только в debug-сборке. Громко сообщаем,
+    // если он активен, и если его просили в release-сборке (там он скомпилирован в false).
+    if config.dev_login {
+        eprintln!(
+            "⚠️  DEV_LOGIN активен: вход без пароля под демо-пользователями. Это НЕ продакшен (release-сборка его отключает)."
+        );
+    } else if !cfg!(debug_assertions) && flag("DEV_LOGIN", false) {
+        eprintln!("Внимание: DEV_LOGIN=1 задан, но в release-сборке dev-вход отключён и проигнорирован.");
+    }
 
     assets::register();
     let database_url =
