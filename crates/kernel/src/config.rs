@@ -1,6 +1,7 @@
 //! Настройки приложения из окружения. Секреты — только из окружения или файлов секретов
 //! (`<ИМЯ>_FILE`), не из репозитория. В продакшене без секретов или со значениями по умолчанию
 //! приложение не стартует ([`Config::validate`]).
+use std::collections::BTreeMap;
 use std::env;
 
 use crate::crypto::Signer;
@@ -40,7 +41,7 @@ impl Oidc {
         self.issuer.trim_end_matches('/')
     }
 
-    /// Схема + хост issuer'а — для CSP `form-action` (переход в Rauthy после POST /auth/logout).
+    /// Схема + хост issuer'а — для CSP `form-action`: форма, отправленная с истёкшей сессией, ведёт на вход в Rauthy.
     pub fn origin(&self) -> String {
         origin_of(&self.issuer)
     }
@@ -68,6 +69,8 @@ pub struct Config {
     pub trust_proxy: bool,
     /// Адрес для связи на лендинге и правовых страницах.
     pub contact_email: String,
+    /// Сведения о владельце и подрядчиках для согласия и политики: непустые `CONTACT_EMAIL` и `LEGAL_*` (.env.example).
+    pub legal: BTreeMap<String, String>,
 }
 
 /// Значение переменной `NAME` или содержимое файла из `NAME_FILE` (Docker/Podman secrets).
@@ -133,12 +136,16 @@ impl Config {
             rate_limit: env::var("RATE_LIMIT_PER_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(600),
             public_rate_limit: env::var("PUBLIC_RATE_LIMIT_PER_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(120),
             trust_proxy: flag("TRUST_PROXY", false),
-            contact_email: env::var("CONTACT_EMAIL").unwrap_or_else(|_| {
+            contact_email: secret_var("CONTACT_EMAIL").unwrap_or_else(|| {
                 format!(
                     "hello@{}",
                     base_url.split("://").nth(1).unwrap_or("localhost").split([':', '/']).next().unwrap_or("localhost")
                 )
             }),
+            legal: env::vars()
+                .map(|(k, v)| (k, v.trim().to_string()))
+                .filter(|(k, v)| (k == "CONTACT_EMAIL" || k.starts_with("LEGAL_")) && !v.is_empty())
+                .collect(),
             oidc,
             base_url,
         }
@@ -181,6 +188,15 @@ impl Config {
         self.env == Env::Prod
     }
 
+    /// Личный кабинет Rauthy с возвратом на страницу приложения `back` (`/profile/security`). Кнопку возврата Rauthy
+    /// показывает, только если `redirect_uri` начинается с Client URI клиента (docs/deploy-vds.md, шаг 8.2).
+    pub fn account_link(&self, back: &str) -> Option<String> {
+        let o = self.oidc.as_ref()?;
+        let sep = if o.account_url.contains('?') { '&' } else { '?' };
+        let back = crate::web::url_encode(&format!("{}{back}", self.base_url));
+        Some(format!("{}{sep}redirect_uri={back}", o.account_url))
+    }
+
     /// Cookie только по HTTPS (`Secure`) и с префиксом `__Host-` — если сайт открыт по https.
     pub fn secure_cookies(&self) -> bool {
         self.base_url.starts_with("https://")
@@ -209,6 +225,7 @@ impl Config {
             public_rate_limit: 120,
             trust_proxy: false,
             contact_email: "hello@localhost".into(),
+            legal: BTreeMap::new(),
         }
     }
 }

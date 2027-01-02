@@ -10,7 +10,8 @@ use kernel::i18n::Lang;
 use uuid::Uuid;
 
 use crate::domain::{
-    AccessToken, ApiToken, AuditEvent, Invite, Member, Project, ProjectKind, SessionRecord, User, VerifiedLogin,
+    AccessToken, ApiToken, AuditEvent, Consent, Invite, Member, Project, ProjectKind, SessionRecord, User,
+    VerifiedLogin,
 };
 
 /// Пользователи, проекты, участники.
@@ -91,6 +92,12 @@ pub trait AccessRepository: Send + Sync {
     /// Отозвать токены пользователя в проекте (вышел из проекта).
     async fn revoke_project_tokens(&self, user_id: Uuid, project_id: Uuid, at: DateTime<Utc>) -> AppResult<()>;
 
+    /// Записать согласие; повторное согласие с той же версией ничего не меняет (`false`).
+    async fn insert_consent(&self, c: &Consent) -> AppResult<bool>;
+    async fn has_consent(&self, user_id: Uuid, version: &str) -> AppResult<bool>;
+    /// Последнее согласие пользователя.
+    async fn last_consent(&self, user_id: Uuid) -> AppResult<Option<Consent>>;
+
     async fn audit(&self, e: &AuditEvent) -> AppResult<()>;
     async fn audit_of(&self, user_id: Uuid, limit: i64) -> AppResult<Vec<AuditEvent>>;
     /// Удаление аккаунта: журнал остаётся, но без связи с человеком (user_id, IP, браузер стираются).
@@ -113,11 +120,13 @@ pub struct AuthRequest {
 pub trait IdentityProvider: Send + Sync {
     /// Включён ли вход через провайдера (настроен ли Rauthy).
     fn enabled(&self) -> bool;
-    async fn authorize(&self, lang: Lang) -> AppResult<AuthRequest>;
+    /// `force` — спросить пароль, даже если в Rauthy есть действующая сессия (`prompt=login`).
+    async fn authorize(&self, lang: Lang, force: bool) -> AppResult<AuthRequest>;
     /// Обменять код на токены и проверить ID-токен: подпись (JWKS), iss, aud, nonce, срок.
     async fn exchange(&self, code: &str, pkce_verifier: &str, nonce: &str) -> AppResult<VerifiedLogin>;
-    /// Адрес завершения сессии Rauthy (`end_session_endpoint`) с возвратом на `post_logout`.
-    async fn logout_url(&self, post_logout: &str) -> Option<String>;
+    /// Завершить сессию Rauthy, в которой выпущен `id_token` (`end_session_endpoint`, `id_token_hint`).
+    /// Запрос делает сервер: браузер на страницы Rauthy не уходит.
+    async fn end_session(&self, id_token: &str) -> AppResult<()>;
     /// Удалить пользователя в Rauthy (удаление аккаунта). `Ok(false)` — нет API-ключа, удалить вручную.
     async fn delete_user(&self, sub: &str) -> AppResult<bool>;
     /// Издатель токенов (`issuer` из discovery) — для метаданных защищённого ресурса (RFC 9728).

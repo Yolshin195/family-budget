@@ -7,7 +7,7 @@
 #
 # - На main не запускается: тесты и сборку образа там делает docker-publish.yml (теги — только при зелёных тестах),
 #   уже опубликованный образ раз в неделю проверяет security-scan.yml.
-# - PR только с документацией (*.md, docs/, specs/) не запускает CI.
+# - PR только с документацией (*.md, docs/, specs/) не запускает CI; исключение — согласие и политика в site/content.
 # - Новый пуш в PR отменяет незаконченный прогон: результат нужен только для последнего коммита.
 # - Кэши пишет только main (docker-publish.yml), PR их лишь читает: записи с веток не вытесняют кэш main
 #   из квоты 10 ГБ. Rust — общий ключ shared-key: test; слои образа — type=gha, scope docker-amd64.
@@ -15,10 +15,14 @@ name: ci
 
 on:
   pull_request:
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'specs/**'
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - '!specs/**'
+      # Эти тексты приложение собирает в бинарник, а тест сверяет версию согласия (crates/features/site).
+      - 'site/content/consent*.md'
+      - 'site/content/privacy*.md'
   workflow_dispatch: {}
 
 permissions:
@@ -160,9 +164,10 @@ jobs:
         with:
           target: http://localhost:8080/
           rules_file_name: .zap/rules.tsv
-          # Формы name="demo" (POST /demo, сессии ещё нет) защищены проверкой Origin, а не токеном _csrf —
-          # ZAP не ищет в них токен. Остальные формы проверяются как обычно (Absence of Anti-CSRF Tokens).
-          cmd_options: '-z "-config rules.csrf.ignorelist=demo"'
+          # Формы name="demo" (POST /demo) и name="register" (POST /auth/register, согласие) отправляют до входа,
+          # сессии ещё нет: их защищает проверка Origin, а не токен _csrf — ZAP не ищет в них токен. Остальные
+          # формы проверяются как обычно (Absence of Anti-CSRF Tokens).
+          cmd_options: '-z "-config rules.csrf.ignorelist=demo,register"'
           fail_action: true
           allow_issue_writing: false
       - name: Логи контейнеров

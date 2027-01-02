@@ -9,17 +9,20 @@ use kernel::error::{AppError, AppResult};
 use kernel::i18n::Lang;
 use uuid::Uuid;
 
-use crate::domain::{ApiToken, AuditEvent, Invite, InviteState, Member, Project, ProjectKind, SessionRecord, User};
+use crate::domain::{
+    ApiToken, AuditEvent, Consent, Invite, InviteState, Member, Project, ProjectKind, SessionRecord, User,
+};
 use crate::ports::{AccessRepository, ProjectRepository};
 
 #[derive(Default)]
 pub struct InMemoryProjectRepository {
-    users: Mutex<Vec<User>>,
+    pub users: Mutex<Vec<User>>,
     projects: Mutex<Vec<Project>>,
     members: Mutex<Vec<Member>>,
     pub invites: Mutex<Vec<Invite>>,
     pub sessions: Mutex<Vec<SessionRecord>>,
     tokens: Mutex<Vec<ApiToken>>,
+    pub consents: Mutex<Vec<Consent>>,
     pub audit: Mutex<Vec<AuditEvent>>,
 }
 
@@ -250,6 +253,7 @@ impl AccessRepository for InMemoryProjectRepository {
             .filter(|s| s.user_id == user_id && s.id_hash == id_hash && s.revoked_at.is_none())
         {
             s.revoked_at = Some(at);
+            s.id_token = None;
             n = true;
         }
         Ok(n)
@@ -264,6 +268,7 @@ impl AccessRepository for InMemoryProjectRepository {
             .filter(|s| s.user_id == user_id && s.revoked_at.is_none() && Some(s.id_hash.as_str()) != keep)
         {
             s.revoked_at = Some(at);
+            s.id_token = None;
             n += 1;
         }
         Ok(n)
@@ -315,6 +320,20 @@ impl AccessRepository for InMemoryProjectRepository {
             t.revoked_at = Some(at);
         }
         Ok(())
+    }
+    async fn insert_consent(&self, c: &Consent) -> AppResult<bool> {
+        let mut cs = self.consents.lock().unwrap();
+        if cs.iter().any(|x| x.user_id == c.user_id && x.version == c.version) {
+            return Ok(false);
+        }
+        cs.push(c.clone());
+        Ok(true)
+    }
+    async fn has_consent(&self, user_id: Uuid, version: &str) -> AppResult<bool> {
+        Ok(self.consents.lock().unwrap().iter().any(|c| c.user_id == user_id && c.version == version))
+    }
+    async fn last_consent(&self, user_id: Uuid) -> AppResult<Option<Consent>> {
+        Ok(self.consents.lock().unwrap().iter().filter(|c| c.user_id == user_id).max_by_key(|c| c.given_at).cloned())
     }
     async fn audit(&self, e: &AuditEvent) -> AppResult<()> {
         self.audit.lock().unwrap().push(e.clone());

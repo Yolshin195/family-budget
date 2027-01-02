@@ -65,6 +65,50 @@ pub fn dict(key: &str) -> Option<Tr> {
             ("Выйти из приложения и из Rauthy?", "Sign out of the app and Rauthy?", "ออกจากระบบแอปและ Rauthy?")
         }
         "email" => ("Email", "Email", "อีเมล"),
+        // согласие на обработку персональных данных (текст согласия — site/content/consent*.md)
+        "consent_title" => ("Согласие на обработку данных", "Consent to data processing", "ความยินยอมในการประมวลผลข้อมูล"),
+        "consent_hint_register" => (
+            "На следующем шаге вы укажете email, имя и часовой пояс. Без согласия мы не можем их сохранить.",
+            "On the next step you'll enter your email, name and time zone. We can't store them without your consent.",
+            "ขั้นตอนถัดไปคุณจะกรอกอีเมล ชื่อ และเขตเวลา เราไม่สามารถเก็บข้อมูลเหล่านี้ได้หากไม่มีความยินยอมจากคุณ",
+        ),
+        "consent_hint_user" => (
+            "Чтобы вести бюджет, приложение хранит ваши персональные данные. Отметьте согласие — и продолжим.",
+            "To keep your budget, the app stores your personal data. Give your consent and we'll continue.",
+            "แอปต้องเก็บข้อมูลส่วนบุคคลของคุณเพื่อจัดการงบ โปรดให้ความยินยอมเพื่อดำเนินการต่อ",
+        ),
+        "consent_i_give" => ("Даю", "I give my", "ข้าพเจ้าให้"),
+        "consent_link" => (
+            "согласие на обработку персональных данных",
+            "consent to the processing of personal data",
+            "ความยินยอมในการประมวลผลข้อมูลส่วนบุคคล",
+        ),
+        "consent_missing" => (
+            "Отметьте согласие, чтобы продолжить.",
+            "Tick the box to continue.",
+            "โปรดทำเครื่องหมายให้ความยินยอมเพื่อดำเนินการต่อ",
+        ),
+        "consent_continue" => ("Продолжить", "Continue", "ดำเนินการต่อ"),
+        "consent_policy_hint" => (
+            "Какие данные мы храним, зачем и сколько:",
+            "What data we store, why and for how long:",
+            "เราเก็บข้อมูลอะไร เพื่ออะไร และนานเท่าใด:",
+        ),
+        "consent_refuse" => ("Не согласны?", "Don't agree?", "ไม่ยินยอม?"),
+        "consent_refuse_hint" => (
+            "Без согласия пользоваться приложением нельзя. Можно выйти или удалить аккаунт вместе с данными.",
+            "You can't use the app without consent. You can sign out or delete your account along with its data.",
+            "หากไม่ยินยอมจะใช้แอปไม่ได้ คุณออกจากระบบหรือลบบัญชีพร้อมข้อมูลได้",
+        ),
+        "consent_given" => (
+            "Согласие на обработку персональных данных дано",
+            "Consent to personal data processing given on",
+            "ให้ความยินยอมในการประมวลผลข้อมูลส่วนบุคคลเมื่อ",
+        ),
+        "consent_version" => ("версия", "version", "ฉบับ"),
+        "consent_text" => ("Текст согласия", "Consent text", "ข้อความแสดงความยินยอม"),
+        "privacy_policy" => ("Политика конфиденциальности", "Privacy policy", "นโยบายความเป็นส่วนตัว"),
+        "have_account" => ("Уже есть аккаунт?", "Already have an account?", "มีบัญชีอยู่แล้ว?"),
         // онбординг
         "onboarding" => ("Добро пожаловать!", "Welcome!", "ยินดีต้อนรับ!"),
         "onboarding_hint" => (
@@ -223,9 +267,9 @@ pub fn dict(key: &str) -> Option<Tr> {
             ("Пароль, 2FA, GitHub и Facebook", "Password, 2FA, GitHub and Facebook", "รหัสผ่าน 2FA GitHub และ Facebook")
         }
         "rauthy_account_hint" => (
-            "Пароль, второй фактор (код по email, passkey) и привязки GitHub и Facebook — в личном кабинете Rauthy. Рекомендуем добавить passkey: код по email не защитит, если взломана сама почта.",
-            "Password, second factor (email code, passkey) and GitHub/Facebook links live in your Rauthy account. We recommend adding a passkey: an email code won't help if the mailbox itself is hacked.",
-            "รหัสผ่าน ปัจจัยที่สอง (รหัสทางอีเมล, passkey) และการเชื่อม GitHub/Facebook อยู่ในบัญชี Rauthy แนะนำให้เพิ่ม passkey เพราะรหัสทางอีเมลไม่ช่วยหากอีเมลถูกเจาะ",
+            "Пароль, второй фактор (код по email, passkey) и привязки GitHub и Facebook — в личном кабинете Rauthy. Рекомендуем добавить passkey: код по email не защитит, если взломана сама почта. Вернуться сюда — кнопка со стрелкой и домиком вверху кабинета.",
+            "Password, second factor (email code, passkey) and GitHub/Facebook links live in your Rauthy account. We recommend adding a passkey: an email code won't help if the mailbox itself is hacked. To come back here, use the button with an arrow and a house at the top of the account page.",
+            "รหัสผ่าน ปัจจัยที่สอง (รหัสทางอีเมล, passkey) และการเชื่อม GitHub/Facebook อยู่ในบัญชี Rauthy แนะนำให้เพิ่ม passkey เพราะรหัสทางอีเมลไม่ช่วยหากอีเมลถูกเจาะ หากต้องการกลับมาที่นี่ ให้กดปุ่มรูปลูกศรและบ้านที่ด้านบนของหน้าบัญชี",
         ),
         "open_rauthy" => ("Открыть кабинет Rauthy", "Open Rauthy account", "เปิดบัญชี Rauthy"),
         "devices" => ("Устройства", "Devices", "อุปกรณ์"),
@@ -296,6 +340,11 @@ pub fn dict(key: &str) -> Option<Tr> {
         "act.api_token_created" => ("Выпущен API-токен", "API token created", "สร้างโทเคน API"),
         "act.api_token_revoked" => ("Отозван API-токен", "API token revoked", "เพิกถอนโทเคน API"),
         "act.account_deleted" => ("Аккаунт удалён", "Account deleted", "ลบบัญชี"),
+        "act.consent_given" => (
+            "Согласие на обработку персональных данных",
+            "Consent to personal data processing",
+            "ให้ความยินยอมในการประมวลผลข้อมูลส่วนบุคคล",
+        ),
         "act.mcp_access_granted" => {
             ("Ассистенту открыт доступ (MCP)", "Assistant access granted (MCP)", "ให้สิทธิ์ผู้ช่วย (MCP)")
         }

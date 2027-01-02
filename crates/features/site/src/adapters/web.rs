@@ -15,6 +15,7 @@ use kernel::i18n::Lang;
 use kernel::web::{PageResult, asset_url, render};
 use serde::Deserialize;
 
+use crate::documents::{Document, Kind};
 use crate::domain::{localized_url, robots, sitemap};
 use crate::service::SiteService;
 
@@ -30,6 +31,7 @@ pub fn public(svc: Arc<SiteService>, config: Arc<Config>) -> Router {
     Router::new()
         .route("/", get(landing))
         .route("/privacy", get(privacy))
+        .route("/consent", get(consent))
         .route("/terms", get(terms))
         .route("/data-deletion", get(deletion))
         .route("/sitemap.xml", get(sitemap_xml))
@@ -165,7 +167,7 @@ async fn landing(
 struct LegalPage {
     lang: Lang,
     p: Public,
-    /// privacy / terms / deletion
+    /// terms / deletion
     kind: &'static str,
     sections: Vec<(String, String)>,
     notice: Option<String>,
@@ -175,7 +177,7 @@ impl LegalPage {
     fn t(&self, key: &str) -> String {
         self.p.t(key)
     }
-    /// Ключ страницы: `privacy.title`, `terms.intro`…
+    /// Ключ страницы: `terms.title`, `terms.intro`…
     fn k(&self, suffix: &str) -> String {
         self.p.t(&format!("{}.{suffix}", self.kind))
     }
@@ -206,8 +208,40 @@ fn legal(
     with_lang_cookie(&st.config, lang, explicit, render(&LegalPage { lang, p, kind, sections, notice }))
 }
 
+/// Политика конфиденциальности и согласие на обработку персональных данных: тексты — из `site/content`, те же,
+/// что на сайте.
+#[derive(Template)]
+#[template(path = "site/document.html")]
+struct DocumentPage {
+    lang: Lang,
+    p: Public,
+    doc: Document,
+}
+
+impl DocumentPage {
+    fn t(&self, key: &str) -> String {
+        self.p.t(key)
+    }
+    fn asset(&self, name: &str) -> String {
+        self.p.asset(name)
+    }
+    fn icon(&self, name: &str) -> String {
+        self.p.icon(name)
+    }
+}
+
+fn document(st: &SiteState, headers: &HeaderMap, q: &LangQuery, kind: Kind, path: &'static str) -> PageResult {
+    let (lang, explicit) = page_lang(q, headers);
+    let page = DocumentPage { lang, p: Public::new(&st.config, lang, path), doc: kind.load(lang, &st.config.legal) };
+    with_lang_cookie(&st.config, lang, explicit, render(&page))
+}
+
 async fn privacy(State(st): St, headers: HeaderMap, Query(q): Query<LangQuery>) -> PageResult {
-    legal(&st, &headers, &q, "privacy", "/privacy", None)
+    document(&st, &headers, &q, Kind::Privacy, "/privacy")
+}
+
+async fn consent(State(st): St, headers: HeaderMap, Query(q): Query<LangQuery>) -> PageResult {
+    document(&st, &headers, &q, Kind::Consent, "/consent")
 }
 
 async fn terms(State(st): St, headers: HeaderMap, Query(q): Query<LangQuery>) -> PageResult {

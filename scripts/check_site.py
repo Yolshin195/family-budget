@@ -10,6 +10,7 @@
 - строки интерфейса (config.toml [translations]) — одни и те же ключи на трёх языках, без пустых;
 - в шаблонах нет текста на русском или тайском: всё, что видит читатель, — через trans();
 - отзывы (data/reviews.toml) — с текстом на трёх языках;
+- места для сведений о владельце (<mark data-var="…">) — одни и те же переменные на трёх языках;
 - нигде не обещаем «бесплатно», пока не решён вопрос монетизации (ТЗ, раздел 11).
 
 Запуск: python3 scripts/check_site.py (из корня репозитория). Нужен Python 3.11+ (tomllib).
@@ -106,6 +107,7 @@ def body_stats(body: str) -> dict:
     return {
         "заголовков": len(re.findall(r"^#{1,6} ", code_free, re.M)),
         "картинок": len(re.findall(r"!\[[^\]]*\]\(", code_free)),
+        "переменных": sorted(re.findall(r'<mark data-var="([A-Z_]+)">', code_free)),
         "абзацев": len([p for p in re.split(r"\n\s*\n", code_free.strip()) if p.strip()]),
     }
 

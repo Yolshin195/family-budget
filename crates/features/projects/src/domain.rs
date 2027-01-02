@@ -240,6 +240,8 @@ pub struct VerifiedLogin {
     pub picture: Option<String>,
     /// Методы входа из claim `amr` (RFC 8176).
     pub amr: Vec<String>,
+    /// Сам ID-токен: подсказка (`id_token_hint`) для выхода из Rauthy.
+    pub id_token: Option<String>,
 }
 
 impl VerifiedLogin {
@@ -287,6 +289,34 @@ pub fn safe_next(next: &str) -> String {
     if ok && !next.starts_with("/auth/") { next.to_string() } else { "/budget".to_string() }
 }
 
+// ---------------------------------------------------------------- согласие на обработку персональных данных
+
+/// Сколько живёт отметка о согласии, поставленная до регистрации: как ссылка из письма Rauthy — 3 дня.
+pub const PENDING_CONSENT_TTL: Duration = Duration::days(3);
+
+/// Согласие (152-ФЗ, ст. 9): кто, когда и с какой версией текста на каком языке согласился.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Consent {
+    pub user_id: Uuid,
+    pub version: String,
+    pub lang: Lang,
+    pub given_at: DateTime<Utc>,
+}
+
+/// Отметка о согласии до регистрации: пользователя ещё нет, она ждёт первого входа в подписанной cookie.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingConsent {
+    pub version: String,
+    pub lang: Lang,
+    pub given_at: DateTime<Utc>,
+}
+
+impl PendingConsent {
+    pub fn valid(&self, version: &str, now: DateTime<Utc>) -> bool {
+        self.version == version && self.given_at <= now && now - self.given_at < PENDING_CONSENT_TTL
+    }
+}
+
 // ---------------------------------------------------------------- сессии
 
 /// Неактивность, после которой сессия закрывается.
@@ -309,6 +339,9 @@ pub struct SessionRecord {
     pub ip: Option<String>,
     pub user_agent: Option<String>,
     pub revoked_at: Option<DateTime<Utc>>,
+    /// ID-токен Rauthy, с которым открыта сессия: нужен, чтобы при выходе завершить и сессию Rauthy.
+    /// Нет — вход был без Rauthy (демо, разработка) или до появления этого поля.
+    pub id_token: Option<String>,
 }
 
 impl SessionRecord {
@@ -330,6 +363,7 @@ impl SessionRecord {
             ip,
             user_agent,
             revoked_at: None,
+            id_token: None,
         }
     }
 
@@ -421,6 +455,8 @@ pub mod action {
     pub const TOKEN_CREATED: &str = "api_token_created";
     pub const TOKEN_REVOKED: &str = "api_token_revoked";
     pub const ACCOUNT_DELETED: &str = "account_deleted";
+    /// Согласие на обработку персональных данных.
+    pub const CONSENT_GIVEN: &str = "consent_given";
 }
 
 /// Хранить журнал — год.
@@ -486,6 +522,7 @@ mod tests {
             name: None,
             picture: None,
             amr: amr.iter().map(|s| s.to_string()).collect(),
+            id_token: None,
         };
         assert!(!l(&["pwd"]).mfa());
         assert!(l(&["pwd", "otp"]).mfa());

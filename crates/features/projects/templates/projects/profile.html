@@ -25,6 +25,10 @@
         </div></fieldset>
       <button class="btn-primary">{{ page.t("save") }}</button>
     </form>
+    {% if let Some((at, version)) = consent %}
+    <p class="hint mt-6">{{ page.t("consent_given") }} {{ at }} ({{ page.t("consent_version") }} {{ version }}).
+      <a class="link" href="/consent">{{ page.t("consent_text") }}</a> · <a class="link" href="/privacy">{{ page.t("privacy_policy") }}</a></p>
+    {% endif %}
   </section>
 
   <section class="card card-pad danger-zone" aria-labelledby="del">

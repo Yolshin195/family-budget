@@ -10,6 +10,8 @@
 #   sudo ./deploy-vds.sh auto-update on|off включить или выключить таймер
 #   ./deploy-vds.sh auto-update status|test состояние таймера и последние запуски | пробное уведомление
 #   ./deploy-vds.sh check                   проверки шага 12
+#   sudo ./deploy-vds.sh sign-in            на уже развёрнутом сервере: страницы Rauthy в стиле приложения и возврат с них
+#                                          в приложение (Caddyfile, шаги 9 и 11.5; install делает это сам)
 #   sudo ./deploy-vds.sh logs               ограничить логи на уже развёрнутом сервере: журнал systemd, логи контейнеров,
 #                                          backup.log (шаги 3.8, 4.2, 13.3; install делает это сам)
 #
@@ -334,6 +336,14 @@ SEED_DEMO=0
 # Кнопка «Посмотреть демо» на лендинге (гость — только просмотр демо-семьи). 0 — убрать.
 GUEST_DEMO=${GUEST_DEMO}
 CONTACT_EMAIL=${ADMIN_EMAIL}
+# Сведения для /consent и /privacy (шаг 12.1): со значением с пробелами — в двойных кавычках.
+LEGAL_OPERATOR_NAME=
+LEGAL_OPERATOR_ADDRESS=
+LEGAL_HOSTING=
+LEGAL_SERVER_LOCATION=
+LEGAL_EMAIL_SERVICE=
+LEGAL_BACKUP_LOCATION=
+LEGAL_MAIL_RETENTION=
 # Приложение за Caddy: IP клиента — из X-Forwarded-For.
 TRUST_PROXY=1
 RATE_LIMIT_PER_MIN=600
@@ -473,12 +483,44 @@ check_dns() {
   done
 }
 
-install_caddyfile() {
-  step "Конфигурация Caddy (шаг 9)"
-  local new out
-  new=$(mktemp)
+# Выходы из Rauthy в приложение. Свою главную (/auth/v1/) Rauthy показывает после выхода из кабинета и по «Отмена», а
+# кабинет без redirect_uri — без кнопки возврата: обычному человеку оттуда не выбраться. Только для переходов браузера
+# (Sec-Fetch-Mode: navigate): запросы самих страниц Rauthy идут как шли.
+# @auth_register: ссылка «Регистрация» на странице входа Rauthy обходит согласие на обработку персональных данных —
+# ведём на /auth/register приложения. Оттуда человек приходит с redirect_uri=https://<домен>/auth/registered.
+# caddy_exits [no-register] — no-register: какими правила были до согласия.
+caddy_exits() {
+  cat <<EOF
+	@auth_home {
+		path /auth/v1 /auth/v1/
+		header Sec-Fetch-Mode navigate
+	}
+	redir @auth_home https://${DOMAIN}/ 302
+	@auth_account {
+		path /auth/v1/account
+		header Sec-Fetch-Mode navigate
+		not query redirect_uri=*
+	}
+	redir @auth_account /auth/v1/account?{query}&redirect_uri=https://${DOMAIN} 302
+EOF
+  [ "${1:-}" != no-register ] || return 0
+  cat <<EOF
+	@auth_register {
+		path /auth/v1/users/register
+		header Sec-Fetch-Mode navigate
+		not vars_regexp {http.request.uri.query.redirect_uri} ^https://${DOMAIN//./[.]}/auth/registered
+	}
+	redir @auth_register https://${DOMAIN}/auth/register 302
+EOF
+}
+
+# caddyfile [plain|no-register] — Caddyfile для DOMAIN, AUTH_DOMAIN, ADMIN_EMAIL; plain — каким он был до «выходов»,
+# no-register — до согласия на обработку персональных данных.
+caddyfile() {
+  local exits=''
+  [ "${1:-}" = plain ] || exits=$(caddy_exits "${1:-}")$'\n'
   if [ -n "$AUTH_DOMAIN" ]; then
-    cat > "$new" <<EOF
+    cat <<EOF
 {
 	email ${ADMIN_EMAIL}
 }
@@ -488,18 +530,18 @@ ${DOMAIN} {
 }
 
 ${AUTH_DOMAIN} {
-	reverse_proxy 127.0.0.1:8443
+${exits}	reverse_proxy 127.0.0.1:8443
 }
 EOF
   else
     # Один домен: у Rauthy все адреса начинаются с /auth/v1, у приложения таких нет (у него /auth/login, /auth/callback…).
-    cat > "$new" <<EOF
+    cat <<EOF
 {
 	email ${ADMIN_EMAIL}
 }
 
 ${DOMAIN} {
-	handle /auth/v1* {
+${exits}	handle /auth/v1* {
 		reverse_proxy 127.0.0.1:8443
 	}
 	handle {
@@ -508,15 +550,37 @@ ${DOMAIN} {
 }
 EOF
   fi
-  if cmp -s "$new" /etc/caddy/Caddyfile; then
+}
+
+CADDYFILE=/etc/caddy/Caddyfile
+caddy_exits_ok() {
+  local rule
+  for rule in @auth_home @auth_account @auth_register; do grep -q "$rule" "$CADDYFILE" || return 1; done
+}
+# Файл в точности такой, каким его записал этот скрипт (сейчас или в прежней версии), — его можно обновить.
+caddyfile_ours() {
+  local kind
+  for kind in '' plain no-register; do
+    if caddyfile "$kind" | cmp -s - "$CADDYFILE"; then return 0; fi
+  done
+  return 1
+}
+
+install_caddyfile() {
+  step "Конфигурация Caddy (шаг 9)"
+  local new out
+  new=$(mktemp)
+  caddyfile > "$new"
+  if cmp -s "$new" "$CADDYFILE"; then
     info "не изменилась"
     rm -f "$new"
   else
-    [ ! -f /etc/caddy/Caddyfile ] || cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.bak.$(date +%Y%m%d%H%M%S)"
-    install -m 644 "$new" /etc/caddy/Caddyfile
+    # Сначала проверка: с ошибкой в новом файле Caddy продолжает работать на старом.
+    out=$(caddy validate --config "$new" --adapter caddyfile 2>&1) || { rm -f "$new"; echo "$out" >&2; die "Caddyfile не прошёл проверку"; }
+    [ ! -f "$CADDYFILE" ] || cp "$CADDYFILE" "$CADDYFILE.bak.$(date +%Y%m%d%H%M%S)"
+    install -m 644 "$new" "$CADDYFILE"
     rm -f "$new"
-    out=$(caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1) || { echo "$out" >&2; die "Caddyfile не прошёл проверку"; }
-    ok "/etc/caddy/Caddyfile: $DOMAIN → :8080, ${AUTH_DOMAIN:-$DOMAIN/auth/v1} → :8443"
+    ok "$CADDYFILE: $DOMAIN → :8080, ${AUTH_DOMAIN:-$DOMAIN/auth/v1} → :8443"
   fi
   systemctl enable caddy >/dev/null 2>&1
   systemctl reload-or-restart caddy
@@ -567,6 +631,20 @@ fix_client_uri() {
   ok "Client URI клиента family-budget: $want (регистрация возвращает в приложение)"
 }
 
+# Цвета, логотип и название на страницах Rauthy (шаг 11.5). Оформление не стоит сорванного обновления: ошибка — warn.
+rauthy_theme() {
+  local out
+  [ -f deploy/rauthy/theme.sql ] || return 0
+  if ! out=$(compose exec -T db psql -U budget -d rauthy -qtA < deploy/rauthy/theme.sql 2>&1); then
+    warn "оформление страниц Rauthy не применено: $(tail -n 1 <<< "$out")"
+    return 0
+  fi
+  [ -n "$out" ] || { info "страницы Rauthy уже оформлены"; return 0; }
+  # Rauthy кэширует темы и клиентов.
+  compose restart rauthy >/dev/null
+  ok "страницы Rauthy — в стиле приложения"
+}
+
 start_stack() {
   step "Образы и первый запуск (шаг 10)"
   compose config --quiet
@@ -600,6 +678,7 @@ start_stack() {
     ok "секрет клиента family-budget записан в .env"
   fi
   fix_client_uri
+  rauthy_theme
 
   compose up -d "${RECREATE[@]}" app
   wait_app
@@ -735,6 +814,29 @@ cmd_install() {
   install_summary
 }
 
+# Вход на уже развёрнутом сервере: оформление страниц Rauthy и возврат с них в приложение.
+cmd_sign_in() {
+  [ "$(id -u)" -eq 0 ] || die "sign-in меняет настройки Caddy — запустите через sudo: sudo $0 sign-in"
+  app_context
+  DOMAIN=$(env_get APP_BASE_URL) AUTH_DOMAIN=$(env_get RAUTHY_PUB_URL) ADMIN_EMAIL=$(env_get RAUTHY_ADMIN_EMAIL)
+  DOMAIN=${DOMAIN#https://}
+  [[ $DOMAIN =~ ^[A-Za-z0-9.-]+$ && $AUTH_DOMAIN =~ ^[A-Za-z0-9.-]+$ ]] \
+    || die "APP_BASE_URL или RAUTHY_PUB_URL в .env — не домены с HTTPS: правьте Caddyfile вручную (шаг 9)"
+  [ "$AUTH_DOMAIN" != "$DOMAIN" ] || AUTH_DOMAIN=''
+  step "Оформление страниц Rauthy (шаг 11.5)"
+  rauthy_theme
+  if caddyfile_ours; then
+    install_caddyfile
+  elif caddy_exits_ok; then
+    info "$CADDYFILE настроен вручную, правила для страниц Rauthy в нём есть"
+  else
+    # В файле есть что-то своё (другие сайты, настройки) — не перезаписываем.
+    warn "$CADDYFILE изменён вручную — не трогаю. Добавьте в блок ${AUTH_DOMAIN:-$DOMAIN} и выполните sudo systemctl reload caddy:
+$(caddy_exits)"
+    return 1
+  fi
+}
+
 # Логи на уже развёрнутом сервере: то же, что делает install (шаги 3.8, 4.2, 13.3).
 cmd_logs() {
   [ "$(id -u)" -eq 0 ] || die "logs настраивает систему — запустите через sudo: sudo $0 logs"
@@ -779,6 +881,15 @@ ports_local() {
   ! ss -Htln | awk '{ print $4 }' | grep -E ':(8080|8443|5432)$' | grep -vE '^(127\.0\.0\.1|\[::1\]):' >/dev/null
 }
 
+# Имена незаполненных переменных правовых страниц (шаг 12.1).
+legal_missing() {
+  local name
+  for name in LEGAL_OPERATOR_NAME LEGAL_OPERATOR_ADDRESS CONTACT_EMAIL LEGAL_HOSTING LEGAL_SERVER_LOCATION \
+              LEGAL_EMAIL_SERVICE LEGAL_BACKUP_LOCATION LEGAL_MAIL_RETENTION; do
+    [ -n "$(env_get "$name")" ] || printf '%s ' "$name"
+  done
+}
+
 cmd_check() {
   app_context
   local base; base=$(env_get APP_BASE_URL)
@@ -788,7 +899,9 @@ cmd_check() {
   check_item "issuer Rauthy совпадает с OIDC_ISSUER ($(env_get OIDC_ISSUER))" issuer_matches
   check_item "$base/health отвечает ok" http_ok "$base/health"
   check_item "Client URI клиента family-budget = $base (регистрация, шаг 8.2)" client_uri_ok
+  check_item "со страниц Rauthy есть возврат в приложение, регистрация идёт через согласие (Caddyfile, шаг 9)" caddy_exits_ok
   check_item "HTTPS с заголовком Strict-Transport-Security" has_hsts "$base/"
+  check_item "согласие и политика заполнены (шаг 12.1) $(legal_missing)" test -z "$(legal_missing)"
   check_item "порты 8080, 8443, 5432 — только на 127.0.0.1" ports_local
   check_item "логи контейнеров с ротацией (шаг 4.2)" logs_limited
   check_item "резервные копии настроены (BACKUP_AGE_RECIPIENT)" test -n "$(env_get BACKUP_AGE_RECIPIENT)"
@@ -825,6 +938,8 @@ cmd_update() {
   compose up -d
   wait_app
   fix_client_uri
+  rauthy_theme
+  caddy_exits_ok || warn "в Caddyfile не хватает правил для страниц Rauthy (возврат в приложение, согласие при регистрации): выполните один раз sudo $APP_DIR/scripts/deploy-vds.sh sign-in (шаг 9)"
   as_app docker image prune -f >/dev/null
   rm -f .auto-update-failed
   ok "работает $(running_tag || env_get APP_IMAGE_TAG)"
@@ -1040,6 +1155,7 @@ main() {
     rollback) cmd_rollback "$@" ;;
     auto-update) cmd_auto_update "$@" ;;
     check) cmd_check ;;
+    sign-in) cmd_sign_in ;;
     logs) cmd_logs ;;
     help | -h | --help) usage ;;
     *) usage >&2; exit 2 ;;

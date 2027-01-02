@@ -1,9 +1,10 @@
-//! Фича «Сайт» (`site`): лендинг для гостя (`/`), правовые страницы (`/privacy`, `/terms`,
-//! `/data-deletion`), `sitemap.xml`, `robots.txt`, манифест PWA. Своих таблиц нет.
+//! Фича «Сайт» (`site`): лендинг для гостя (`/`), правовые страницы (`/privacy`, `/consent`,
+//! `/terms`, `/data-deletion`), `sitemap.xml`, `robots.txt`, манифест PWA. Своих таблиц нет.
 //! Сгенерирована как blank, дальше — вручную (без feature.json: upgrade её не трогает).
 //! Конверсия «визит → регистрация → первый расход» считается на сервере без персональных данных.
 
 mod adapters;
+mod documents;
 mod domain;
 mod i18n;
 mod ports;
@@ -37,6 +38,10 @@ pub fn api(_ctx: &AppContext, deps: Deps) -> Arc<Service> {
 
 /// Только публичные страницы: REST и страниц под авторизацией у фичи нет.
 pub fn feature(ctx: &AppContext, api: Arc<Service>) -> Feature {
+    let missing = documents::missing(&ctx.config.legal);
+    if ctx.config.is_prod() && !missing.is_empty() {
+        eprintln!("Внимание: на страницах /consent и /privacy не заполнено: {} (.env.example)", missing.join(", "));
+    }
     Feature {
         name: NAME,
         mount: MOUNT,

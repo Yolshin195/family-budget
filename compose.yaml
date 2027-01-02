@@ -54,7 +54,9 @@ services:
       PG_PASSWORD: ${RAUTHY_DB_PASSWORD:-rauthy_dev}
       PG_DB_NAME: rauthy
       PG_TLS: disable
-      # Кэш (Hiqlite) одного узла.
+      # Кэш (Hiqlite) одного узла — в памяти. Кэш на диске переживает перезапуск, и Rauthy возвращает старые темы и
+      # названия клиентов поверх записанных в базу (deploy/rauthy/theme.sql, Client URI в deploy-vds.sh). Сессии — в базе.
+      HQL_CACHE_STORAGE_DISK: "false"
       HQL_NODE_ID: "1"
       HQL_SECRET_RAFT: ${RAUTHY_SECRET_RAFT:-dev-only-raft-secret-0123456789}
       HQL_SECRET_API: ${RAUTHY_SECRET_API:-dev-only-api-secret-0123456789x}
@@ -68,6 +70,8 @@ services:
       BOOTSTRAP_GENERATED_SECRETS_TTL: "0s"
       # Открытая регистрация; второй фактор — 6-значный код по email (ТЗ, разделы 12–13).
       OPEN_USER_REG: "true"
+      # Пароль задан по ссылке без адреса возврата (её прислал администратор) — в приложение, а не в кабинет Rauthy.
+      USER_REG_POST_RESET_REDIRECT_URI: ${APP_BASE_URL:-http://localhost:8080}/auth/login
       OTP_ENABLE: "true"
       OTP_LENGTH: "6"
       OTP_EMAIL_ENABLE: "true"
@@ -76,6 +80,8 @@ services:
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_TLS_MODE: ${SMTP_TLS_MODE:-tls}
       SMTP_FROM: ${SMTP_FROM:-Семейный бюджет <no-reply@localhost>}
+      # Название в теме и тексте писем вместо «Rauthy IAM».
+      EMAIL_SUB_PREFIX: Семейный бюджет
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       # Языки страниц Rauthy: тайского в Rauthy нет (проверено на 0.38) (см. deploy/rauthy/README.md).
@@ -116,6 +122,28 @@ services:
       # Swagger UI (/docs). Не задан — по APP_ENV: в dev включён, в prod выключен (SWAGGER=1 там запрещён).
       SWAGGER:
       CONTACT_EMAIL: ${CONTACT_EMAIL:-}
+      # Сведения для согласия и политики конфиденциальности (.env.example); _EN и _TH — для переводов.
+      LEGAL_OPERATOR_NAME:
+      LEGAL_OPERATOR_NAME_EN:
+      LEGAL_OPERATOR_NAME_TH:
+      LEGAL_OPERATOR_ADDRESS:
+      LEGAL_OPERATOR_ADDRESS_EN:
+      LEGAL_OPERATOR_ADDRESS_TH:
+      LEGAL_HOSTING:
+      LEGAL_HOSTING_EN:
+      LEGAL_HOSTING_TH:
+      LEGAL_SERVER_LOCATION:
+      LEGAL_SERVER_LOCATION_EN:
+      LEGAL_SERVER_LOCATION_TH:
+      LEGAL_EMAIL_SERVICE:
+      LEGAL_EMAIL_SERVICE_EN:
+      LEGAL_EMAIL_SERVICE_TH:
+      LEGAL_BACKUP_LOCATION:
+      LEGAL_BACKUP_LOCATION_EN:
+      LEGAL_BACKUP_LOCATION_TH:
+      LEGAL_MAIL_RETENTION:
+      LEGAL_MAIL_RETENTION_EN:
+      LEGAL_MAIL_RETENTION_TH:
       TRUST_PROXY: ${TRUST_PROXY:-0}
       # Лимиты запросов в минуту: на сессию / API-токен и на IP для публичных страниц.
       RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-600}

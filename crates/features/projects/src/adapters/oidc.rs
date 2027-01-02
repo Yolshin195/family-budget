@@ -10,8 +10,8 @@ use kernel::config::Oidc;
 use kernel::error::{AppError, AppResult};
 use kernel::i18n::Lang;
 use openidconnect::core::{
-    CoreAuthenticationFlow, CoreClient, CoreIdToken, CoreIdTokenVerifier, CoreJsonWebKeySet, CoreJsonWebKeyUse,
-    CoreJwsSigningAlgorithm, CoreProviderMetadata,
+    CoreAuthPrompt, CoreAuthenticationFlow, CoreClient, CoreIdToken, CoreIdTokenVerifier, CoreJsonWebKeySet,
+    CoreJsonWebKeyUse, CoreJwsSigningAlgorithm, CoreProviderMetadata,
 };
 use openidconnect::{
     AsyncHttpClient, AuthorizationCode, ClientId, ClientSecret, CsrfToken, HttpRequest, IssuerUrl, JsonWebKey,
@@ -24,6 +24,8 @@ use crate::domain::{AccessToken, VerifiedLogin};
 use crate::ports::{AuthRequest, IdentityProvider};
 
 const REFRESH: Duration = Duration::from_secs(3600);
+/// Сколько человек, нажавший «Выйти», ждёт ответа Rauthy.
+const LOGOUT_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct Discovered {
     at: Instant,
@@ -267,6 +269,7 @@ pub fn verify_id_token(
             .or_else(|| claims.preferred_username().map(|u| u.as_str().to_string())),
         picture: claims.picture().and_then(|p| p.get(None)).map(|p| p.as_str().to_string()),
         amr: claims.auth_method_refs().map(|v| v.iter().map(|a| a.as_str().to_string()).collect()).unwrap_or_default(),
+        id_token: None,
     })
 }
 
@@ -276,7 +279,7 @@ impl IdentityProvider for RauthyProvider {
         true
     }
 
-    async fn authorize(&self, lang: Lang) -> AppResult<AuthRequest> {
+    async fn authorize(&self, lang: Lang, force: bool) -> AppResult<AuthRequest> {
         let (metadata, _) = self.discovered(false).await?;
         let client = CoreClient::from_provider_metadata(
             metadata,
@@ -285,13 +288,16 @@ impl IdentityProvider for RauthyProvider {
         )
         .set_redirect_uri(RedirectUrl::new(self.cfg.redirect_url.clone()).map_err(misconfigured)?);
         let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
-        let (url, state, nonce) = client
+        let mut request = client
             .authorize_url(CoreAuthenticationFlow::AuthorizationCode, CsrfToken::new_random, Nonce::new_random)
             .add_scope(Scope::new("email".into()))
             .add_scope(Scope::new("profile".into()))
             .set_pkce_challenge(challenge)
-            .add_extra_param("ui_locales", lang.code())
-            .url();
+            .add_extra_param("ui_locales", lang.code());
+        if force {
+            request = request.add_prompt(CoreAuthPrompt::Login);
+        }
+        let (url, state, nonce) = request.url();
         Ok(AuthRequest {
             url: url.to_string(),
             state: state.secret().clone(),
@@ -316,7 +322,7 @@ impl IdentityProvider for RauthyProvider {
             .await
             .map_err(|e| AppError::Forbidden(format!("Rauthy не принял код входа: {e}")))?;
         let id_token = response.id_token().ok_or_else(|| AppError::Forbidden("Rauthy не вернул ID-токен".into()))?;
-        match verify_id_token(id_token, &self.verifier(metadata)?, nonce) {
+        let login = match verify_id_token(id_token, &self.verifier(metadata)?, nonce) {
             Ok(login) => Ok(login),
             Err(first) => {
                 // Возможно, Rauthy сменил ключ подписи: перечитать JWKS и проверить ещё раз.
@@ -324,18 +330,28 @@ impl IdentityProvider for RauthyProvider {
                 verify_id_token(id_token, &self.verifier(fresh)?, nonce)
                     .map_err(|e| AppError::Forbidden(format!("ID-токен не прошёл проверку: {e} ({first})")))
             }
-        }
+        }?;
+        Ok(VerifiedLogin { id_token: Some(id_token.to_string()), ..login })
     }
 
-    async fn logout_url(&self, post_logout: &str) -> Option<String> {
-        let (_, end_session) = self.discovered(false).await.ok()?;
-        let end = end_session?;
-        let sep = if end.contains('?') { '&' } else { '?' };
-        Some(format!(
-            "{end}{sep}client_id={}&post_logout_redirect_uri={}",
-            kernel::web::url_encode(&self.cfg.client_id),
-            kernel::web::url_encode(post_logout)
-        ))
+    /// Запрос без заголовка `Sec-Fetch-Site` Rauthy считает серверным: завершает сессию и отвечает 200, никуда не
+    /// перенаправляя. Просроченный ID-токен он принимает. Сессии уже нет — завершает все сессии пользователя.
+    async fn end_session(&self, id_token: &str) -> AppResult<()> {
+        let (_, end_session) = self.discovered(false).await?;
+        let end = end_session.ok_or_else(|| unavailable("в discovery нет end_session_endpoint"))?;
+        let resp = self
+            .http
+            .post(self.internal(&end))
+            .timeout(LOGOUT_TIMEOUT)
+            .form(&[("id_token_hint", id_token)])
+            .send()
+            .await
+            .map_err(unavailable)?;
+        if resp.status().is_success() || resp.status().is_redirection() {
+            Ok(())
+        } else {
+            Err(unavailable(format!("выход: HTTP {}", resp.status())))
+        }
     }
 
     async fn delete_user(&self, sub: &str) -> AppResult<bool> {
@@ -392,14 +408,14 @@ impl IdentityProvider for DisabledProvider {
     fn enabled(&self) -> bool {
         false
     }
-    async fn authorize(&self, _lang: Lang) -> AppResult<AuthRequest> {
+    async fn authorize(&self, _lang: Lang, _force: bool) -> AppResult<AuthRequest> {
         Err(AppError::NotFound("вход через Rauthy не настроен (OIDC_ISSUER)".into()))
     }
     async fn exchange(&self, _code: &str, _pkce: &str, _nonce: &str) -> AppResult<VerifiedLogin> {
         Err(AppError::NotFound("вход через Rauthy не настроен (OIDC_ISSUER)".into()))
     }
-    async fn logout_url(&self, _post_logout: &str) -> Option<String> {
-        None
+    async fn end_session(&self, _id_token: &str) -> AppResult<()> {
+        Ok(())
     }
     async fn delete_user(&self, _sub: &str) -> AppResult<bool> {
         Ok(false)
@@ -628,7 +644,7 @@ mod rewrite_tests {
             admin_api_key: None,
             internal_url: None,
         };
-        let err = RauthyProvider::new(cfg).authorize(Lang::Ru).await.unwrap_err();
+        let err = RauthyProvider::new(cfg).authorize(Lang::Ru, false).await.unwrap_err();
         assert!(matches!(err, AppError::Unavailable(_)), "{err:?}");
         assert_eq!(err.status(), axum::http::StatusCode::SERVICE_UNAVAILABLE);
     }

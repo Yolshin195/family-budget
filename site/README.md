@@ -20,7 +20,7 @@ site/
       next/             записи «к следующему релизу», по одной на PR
     guides/<slug>/      гайд: index.md, index.en.md, index.th.md + скриншоты <имя>.ru|en|th.webp
     ideas/              идеи и планы со статусами
-    about.md  feedback.md  privacy.md  terms.md  data-deletion.md
+    about.md  feedback.md  privacy.md  consent.md  terms.md  data-deletion.md
   data/reviews.toml     отзывы для страницы «Отзывы» — оригинал и переводы
   templates/            Tera: base, index (лендинг), разделы, статьи, темы, partials/, components.html
   styles/site.css       стили сайта поверх styles/app.css (дизайн-система приложения)
@@ -123,6 +123,23 @@ APP_URL=http://localhost:8080 node scripts/guide-screenshots.mjs site/content/gu
 
 Сквозные темы материалов — `[taxonomies] topics`. Сейчас: `start`, `family`, `accounts`, `currencies`, `limits`,
 `planning`, `claude`, `security`, `site`. Новая тема — ключ `topic_<slug>` на трёх языках в `config.toml`.
+
+### Политика конфиденциальности и согласие
+
+`content/privacy*.md` и `content/consent*.md` показывает и приложение (`/privacy`, `/consent`): они встраиваются при
+сборке, поэтому правка — это новая сборка приложения. Русский текст главный, перевод — в том же PR.
+
+- Сведений о владельце и подрядчиках (ФИО, адрес, хостинг, почта…) в репозитории нет — только места
+  `<mark data-var="LEGAL_OPERATOR_NAME">[ЗАПОЛНИТЬ: …]</mark>`. Значения — в переменных (список — `.env.example`):
+  приложение берёт их из своего `.env`, сайт — из GitHub → Settings → Secrets and variables → Actions → **Variables**
+  (подставляет `scripts/fill_legal.py` после `zola build`). Не задано — на странице видно «[ЗАПОЛНИТЬ: …]».
+- Сменился оператор, хостинг или почтовый сервис — согласие дано другому получателю: новая версия (ниже).
+- Приложение стало хранить новое или передавать данные ещё кому-то — в том же PR поправьте политику и, если
+  расширились цели, данные или получатели, согласие.
+- Изменился текст согласия — новая версия (дата): `extra.version` и последний раздел в трёх файлах,
+  `CONSENT_VERSION` в `crates/kernel/src/auth.rs`, контрольные суммы в `crates/features/site/src/tests.rs`.
+  Приложение спросит согласие заново у всех пользователей. Пока версию никто не видел (до первой выкладки), менять её
+  не нужно — только суммы.
 
 ### Отзывы
 

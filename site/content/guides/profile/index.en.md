@@ -20,7 +20,7 @@ Your "Profile" opens when you click your name at the bottom of the menu. It hold
 
 ## 2. Password and second factor
 
-The "Security" button in your profile opens the security page. Your password, second sign-in factor (an email code or a passkey) and GitHub and Facebook sign-in are set up in your account with the Rauthy sign-in service — the "Open Rauthy account" button in the "Password, 2FA, GitHub and Facebook" block. We recommend adding a passkey: an email code won't help if the mailbox itself is hacked.
+The "Security" button in your profile opens the security page. Your password, second sign-in factor (an email code or a passkey) and GitHub and Facebook sign-in are set up in your account with the Rauthy sign-in service — the "Open Rauthy account" button in the "Password, 2FA, GitHub and Facebook" block. We recommend adding a passkey: an email code won't help if the mailbox itself is hacked. To return to the app, use the button with an arrow and a house at the top of the account page.
 
 ![The "Security" page: sign-in, assistants and devices](security.en.webp)
 

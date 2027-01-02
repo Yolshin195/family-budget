@@ -55,7 +55,7 @@
 | 38 | ZAP | `ci.yml:114-117` | Сканируется `APP_ENV=dev` без входа — не прод и не основная поверхность атаки | M | prod-режим в CI, скан под демо-гостем |
 | 39 | Пиннинг | workflows (36 из 38 `uses:` по тегу); `Dockerfile`; нет `rust-toolchain.toml` | Подмена тега action при `packages:write`; разные rustc в CI и образе | S | `pinGitHubActionDigests`, `pinDigests`, `rust-toolchain.toml` |
 | 40 | Валюты | `currencies/src/domain.rs:78-92`; `service.rs:60` | `minor_units` и ISO-код проверяются только в форме; базовую валюту можно архивировать | S | Правила в домен, `CHECK` в БД, запрет архива базовой |
-| 41 | Лендинг | `crates/features/site` и `site/content/{_index,privacy,terms,data-deletion}*` | Юридические тексты в двух копиях без сверки; `robots.txt` отстал (нет `/join/`, `/mcp`, `/assistants`) | M | Тест сверки до переезда; потом удалить фичу |
+| 41 | Лендинг | `crates/features/site` и `site/content/{_index,terms,data-deletion}*` | Условия и удаление данных — в двух копиях без сверки (политика и согласие уже из одного источника); `robots.txt` отстал (нет `/join/`, `/mcp`, `/assistants`) | M | Тест сверки до переезда; потом удалить фичу |
 | 42 | Флаги фич | `crates/app/Cargo.toml`; `wiring/mod.rs:276,337` | `--no-default-features --features site` не собирается: заявленное включение и выключение фич не работает | S | Сделать projects/currencies обязательными или `cfg`; `cargo hack` в CI |
 | 43 | GET с изменениями | `projects/adapters/web.rs:61,827` | `/projects/switch/{id}` и `/lang/{code}` меняют состояние через GET без CSRF | S | POST + CSRF |
 

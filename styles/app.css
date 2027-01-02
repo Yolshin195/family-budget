@@ -646,6 +646,14 @@
   .legal section { @apply mb-6; }
   .legal h2 { @apply mb-2 text-xl font-semibold; }
   .legal p { @apply text-muted; }
+  .legal-body > p { @apply mb-3; }
+  .legal-body h2 { @apply mt-8; }
+  .legal-body h3 { @apply mb-2 mt-5 font-semibold; }
+  .legal-body ul { @apply mb-3 list-disc space-y-1 pl-5 text-muted; }
+  .legal-body strong { @apply font-medium text-default; }
+  .legal-body a { @apply text-accent-text underline underline-offset-2 hover:no-underline; }
+  /* незаполненное место: [ЗАПОЛНИТЬ: …] */
+  .legal-body mark { @apply rounded border border-warn bg-warn-soft px-1 font-medium text-default; }
 
   /* служебное */
   /* Сетка по умолчанию — одна сжимаемая колонка: широкая таблица прокручивается внутри карточки, а не вся страница. */

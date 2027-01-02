@@ -281,48 +281,15 @@ pub fn dict(key: &str) -> Option<Tr> {
             "ตั้งค่าเพียงไม่กี่นาที แล้วจะเห็นทั้งเดือนก่อนการชำระครั้งแรก",
         ),
         "footer.privacy" => ("Политика конфиденциальности", "Privacy policy", "นโยบายความเป็นส่วนตัว"),
+        "footer.consent" => {
+            ("Согласие на обработку данных", "Consent to data processing", "ความยินยอมในการประมวลผลข้อมูล")
+        }
         "footer.terms" => ("Условия использования", "Terms of use", "ข้อกำหนดการใช้งาน"),
         "footer.deletion" => ("Удаление данных", "Data deletion", "การลบข้อมูล"),
         "footer.contacts" => ("Контакты", "Contact", "ติดต่อ"),
         "footer.home" => ("На главную", "Home", "หน้าแรก"),
         "updated" => ("Обновлено", "Updated", "ปรับปรุงเมื่อ"),
-        // политика конфиденциальности
-        "privacy.title" => ("Политика конфиденциальности", "Privacy policy", "นโยบายความเป็นส่วนตัว"),
-        "privacy.intro" => (
-            "Мы собираем только то, без чего бюджет не работает, и не передаём данные рекламным сетям.",
-            "We collect only what the budget needs to work and never share data with ad networks.",
-            "เราเก็บเฉพาะข้อมูลที่จำเป็นต่อการทำงานของงบ และไม่ส่งต่อให้เครือข่ายโฆษณา",
-        ),
-        "privacy.h1" => ("Какие данные мы храним", "What we store", "ข้อมูลที่เราเก็บ"),
-        "privacy.p1" => (
-            "Имя, email и аватар из вашего аккаунта входа; язык и тему интерфейса; данные, которые вы вносите сами: проекты, счета, категории, операции, планы и лимиты. Для безопасности — список устройств (браузер, IP) и журнал входов, он хранится один год.",
-            "Your name, email and avatar from the sign-in account; interface language and theme; the data you enter: projects, accounts, categories, transactions, plans and limits. For security — a list of devices (browser, IP) and a sign-in log kept for one year.",
-            "ชื่อ อีเมล และรูปโปรไฟล์จากบัญชีเข้าสู่ระบบ ภาษาและธีม ข้อมูลที่คุณบันทึกเอง: โปรเจกต์ บัญชี หมวดหมู่ รายการ แผน และวงเงิน เพื่อความปลอดภัย — รายการอุปกรณ์ (เบราว์เซอร์ IP) และบันทึกการเข้าใช้ เก็บไว้หนึ่งปี",
-        ),
-        "privacy.h2" => ("Пароли и вход", "Passwords and sign-in", "รหัสผ่านและการเข้าสู่ระบบ"),
-        "privacy.p2" => (
-            "Вход, пароли, второй фактор и привязки GitHub и Facebook обслуживает отдельный сервер входа Rauthy. Приложение не получает и не хранит пароли — только подтверждение, что вы вошли.",
-            "Sign-in, passwords, the second factor and GitHub/Facebook links are handled by a separate Rauthy sign-in server. The app never receives or stores passwords — only the confirmation that you signed in.",
-            "การเข้าสู่ระบบ รหัสผ่าน ปัจจัยที่สอง และการเชื่อม GitHub/Facebook ดูแลโดยเซิร์ฟเวอร์ Rauthy แยกต่างหาก แอปไม่ได้รับหรือเก็บรหัสผ่าน",
-        ),
-        "privacy.h3" => ("Кто видит ваши данные", "Who sees your data", "ใครเห็นข้อมูลของคุณ"),
-        "privacy.p3" => (
-            "Данные проекта видят только его участники в пределах своей роли. Мы не продаём и не передаём данные третьим лицам, на сайте нет сторонних трекеров. Статистика посещений считается без персональных данных.",
-            "Only a project's members see its data, within their role. We don't sell or share data with third parties, and the site has no third-party trackers. Visit statistics are counted without personal data.",
-            "เฉพาะสมาชิกโปรเจกต์เห็นข้อมูลตามบทบาท เราไม่ขายหรือแบ่งปันข้อมูลกับบุคคลที่สาม ไม่มีตัวติดตามภายนอก สถิติการเข้าชมนับโดยไม่ใช้ข้อมูลส่วนบุคคล",
-        ),
-        "privacy.h4" => ("Cookie", "Cookies", "คุกกี้"),
-        "privacy.p4" => (
-            "Только необходимые: сессия входа, выбранный проект и язык. Рекламных и аналитических cookie нет.",
-            "Only essential ones: the sign-in session, the selected project and language. No advertising or analytics cookies.",
-            "เฉพาะที่จำเป็น: เซสชันเข้าสู่ระบบ โปรเจกต์ที่เลือก และภาษา ไม่มีคุกกี้โฆษณาหรือวิเคราะห์",
-        ),
-        "privacy.h5" => ("Ваши права", "Your rights", "สิทธิของคุณ"),
-        "privacy.p5" => (
-            "Вы можете изменить данные в профиле, выгрузить их через API и удалить аккаунт в любой момент (PDPA Таиланда, GDPR). Вопросы — на адрес ниже.",
-            "You can edit your data in the profile, export it via the API and delete your account at any time (Thailand's PDPA, GDPR). Questions — to the address below.",
-            "คุณแก้ไขข้อมูลในโปรไฟล์ ส่งออกผ่าน API และลบบัญชีได้ทุกเมื่อ (PDPA ของไทย, GDPR) สอบถามที่อีเมลด้านล่าง",
-        ),
+        // политика конфиденциальности и согласие — site/content/{privacy,consent}*.md (src/documents.rs)
         // условия использования
         "terms.title" => ("Условия использования", "Terms of use", "ข้อกำหนดการใช้งาน"),
         "terms.intro" => (

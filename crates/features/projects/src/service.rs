@@ -7,8 +7,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use kernel::auth::{
-    API_TOKEN_PREFIX, Authenticator, Credential, Identity, MemberRef, Memberships, ProjectRef, RequestMeta, Role,
-    SessionInfo, Theme, Via,
+    API_TOKEN_PREFIX, Authenticator, CONSENT_VERSION, Credential, Identity, MemberRef, Memberships, ProjectRef,
+    RequestMeta, Role, SessionInfo, Theme, Via,
 };
 use kernel::code::require_text;
 use kernel::config::Config;
@@ -18,10 +18,10 @@ use kernel::i18n::Lang;
 use uuid::Uuid;
 
 use crate::domain::{
-    ApiToken, AuditEvent, GUEST_SESSION_MAX, Invite, InviteState, MAX_ACTIVE_INVITES, Member, PendingLogin, Project,
-    ProjectKind, SESSION_MAX, SessionRecord, TOKEN_TERMS, User, action, check_members, family_name,
-    is_default_personal_name, normalize_currency, normalize_email, normalize_name, normalize_scopes, personal_name,
-    safe_next, split_invite_code,
+    ApiToken, AuditEvent, Consent, GUEST_SESSION_MAX, Invite, InviteState, MAX_ACTIVE_INVITES, Member, PendingConsent,
+    PendingLogin, Project, ProjectKind, SESSION_MAX, SessionRecord, TOKEN_TERMS, User, action, check_members,
+    family_name, is_default_personal_name, normalize_currency, normalize_email, normalize_name, normalize_scopes,
+    personal_name, safe_next, split_invite_code,
 };
 use crate::ports::{AccessRepository, Deps, ProjectRepository};
 
@@ -84,6 +84,8 @@ pub struct LoginResult {
     pub user_id: Uuid,
     /// Новый пользователь без проектов — сначала онбординг.
     pub onboarding: bool,
+    /// Пользователь создан этим входом: до него в приложении его не было.
+    pub created: bool,
     pub next: String,
 }
 
@@ -163,9 +165,10 @@ impl ProjectService {
 
     // ------------------------------------------------------------ вход и сессии
 
-    /// Начать вход: адрес Rauthy (code + PKCE S256) и что запомнить в подписанной cookie.
-    pub async fn begin_login(&self, next: &str, lang: Lang) -> AppResult<(String, PendingLogin)> {
-        let r = self.deps.identity.authorize(lang).await?;
+    /// Начать вход: адрес Rauthy (code + PKCE S256) и что запомнить в подписанной cookie. `force` — спросить
+    /// пароль, даже если сессия Rauthy ещё жива (прошлый выход не смог её завершить).
+    pub async fn begin_login(&self, next: &str, lang: Lang, force: bool) -> AppResult<(String, PendingLogin)> {
+        let r = self.deps.identity.authorize(lang, force).await?;
         let pending = PendingLogin {
             state: r.state,
             nonce: r.nonce,
@@ -209,7 +212,9 @@ impl ProjectService {
         {
             self.repo.set_sub(demo.id, &login.sub).await?;
         }
-        let user = match self.repo.user_by_sub(&login.sub).await? {
+        let found = self.repo.user_by_sub(&login.sub).await?;
+        let created = found.is_none();
+        let user = match found {
             Some(u) => {
                 self.repo.update_user_identity(u.id, &email, &name, login.picture.as_deref()).await?;
                 u
@@ -228,7 +233,7 @@ impl ProjectService {
                 u
             }
         };
-        let raw = self.open_session(user.id, login.mfa(), meta, SESSION_MAX).await?;
+        let raw = self.open_session(user.id, login.mfa(), meta, SESSION_MAX, login.id_token.clone()).await?;
         self.audit(audit_event(
             Some(user.id),
             None,
@@ -238,7 +243,7 @@ impl ProjectService {
         ))
         .await;
         let onboarding = self.repo.projects_of(user.id).await?.is_empty();
-        Ok(LoginResult { raw_session: raw, user_id: user.id, onboarding, next: pending.next.clone() })
+        Ok(LoginResult { raw_session: raw, user_id: user.id, onboarding, created, next: pending.next.clone() })
     }
 
     /// Вход не удался: пользователь видит общий текст, подробности (ответ Rauthy, ошибка проверки
@@ -248,11 +253,56 @@ impl ProjectService {
         self.audit(audit_event(None, None, action::LOGIN_FAILED, meta, &details)).await;
     }
 
-    async fn open_session(&self, user_id: Uuid, mfa: bool, meta: &RequestMeta, max: Duration) -> AppResult<String> {
+    // ------------------------------------------------------------ согласие на обработку персональных данных
+
+    /// Записать согласие с текущей версией текста. `source` — где поставлена галочка (для журнала).
+    pub async fn give_consent(
+        &self,
+        user_id: Uuid,
+        lang: Lang,
+        given_at: DateTime<Utc>,
+        source: &str,
+        meta: &RequestMeta,
+    ) -> AppResult<()> {
+        let c = Consent { user_id, version: CONSENT_VERSION.into(), lang, given_at };
+        if self.access.insert_consent(&c).await? {
+            let details = [("version", c.version), ("lang", lang.code().into()), ("source", source.into())];
+            self.audit(audit_event(Some(user_id), None, action::CONSENT_GIVEN, meta, &details)).await;
+        }
+        Ok(())
+    }
+
+    /// Согласие, отмеченное перед регистрацией в этом же браузере, — только пользователю, которого создал этот вход:
+    /// у уже существующего галочку мог поставить другой человек за тем же компьютером.
+    pub async fn apply_pending_consent(
+        &self,
+        login: &LoginResult,
+        pending: Option<PendingConsent>,
+        meta: &RequestMeta,
+    ) -> AppResult<()> {
+        match pending.filter(|p| login.created && p.valid(CONSENT_VERSION, Utc::now())) {
+            Some(p) => self.give_consent(login.user_id, p.lang, p.given_at, "registration", meta).await,
+            None => Ok(()),
+        }
+    }
+
+    pub async fn last_consent(&self, user_id: Uuid) -> AppResult<Option<Consent>> {
+        self.access.last_consent(user_id).await
+    }
+
+    async fn open_session(
+        &self,
+        user_id: Uuid,
+        mfa: bool,
+        meta: &RequestMeta,
+        max: Duration,
+        id_token: Option<String>,
+    ) -> AppResult<String> {
         let raw = random_token(32);
-        let rec =
+        let mut rec =
             SessionRecord::new(sha256_hex(&raw), user_id, mfa, meta.ip.clone(), meta.user_agent.clone(), Utc::now())
                 .lasting(max);
+        rec.id_token = id_token;
         self.access.insert_session(&rec).await?;
         Ok(raw)
     }
@@ -268,7 +318,7 @@ impl ProjectService {
             .user_by_email(&email)
             .await?
             .ok_or_else(|| AppError::Validation(format!("email: пользователь '{email}' не найден")))?;
-        let raw = self.open_session(user.id, false, meta, SESSION_MAX).await?;
+        let raw = self.open_session(user.id, false, meta, SESSION_MAX, None).await?;
         self.audit(audit_event(Some(user.id), None, action::LOGIN, meta, &[("method", "dev".into())])).await;
         Ok(raw)
     }
@@ -291,22 +341,30 @@ impl ProjectService {
             .next()
             .ok_or_else(|| AppError::NotFound("демо-проект ещё не готов".into()))?;
         // Гость не регистрировался: сессия живёт сутки, а не 30 дней.
-        let raw = self.open_session(guest.id, false, meta, GUEST_SESSION_MAX).await?;
+        let raw = self.open_session(guest.id, false, meta, GUEST_SESSION_MAX, None).await?;
         Ok((raw, project.0.id))
     }
 
-    /// Выход: сессия отзывается; возвращает адрес выхода из Rauthy (если настроен).
-    pub async fn logout(&self, raw: &str, meta: &RequestMeta) -> AppResult<Option<String>> {
+    /// Выход: сессия приложения отзывается, затем завершается сессия Rauthy. Человек остаётся в приложении при
+    /// любом исходе; `false` — сессия Rauthy могла остаться, и следующий вход должен спросить пароль.
+    pub async fn logout(&self, raw: &str, meta: &RequestMeta) -> AppResult<bool> {
         let hash = sha256_hex(raw);
-        if let Some(s) = self.access.session(&hash).await? {
-            self.access.revoke_session(s.user_id, &hash, Utc::now()).await?;
-            self.audit(audit_event(Some(s.user_id), None, action::LOGOUT, meta, &[])).await;
-            // Гость демо не входил через Rauthy — выходить там не из чего.
-            if self.repo.user(s.user_id).await?.is_some_and(|u| u.rauthy_sub.starts_with("demo:")) {
-                return Ok(None);
+        let Some(s) = self.access.session(&hash).await? else { return Ok(true) };
+        self.access.revoke_session(s.user_id, &hash, Utc::now()).await?;
+        self.audit(audit_event(Some(s.user_id), None, action::LOGOUT, meta, &[])).await;
+        // Гость демо не входил через Rauthy — выходить там не из чего.
+        if !self.oidc_enabled() || self.repo.user(s.user_id).await?.is_some_and(|u| u.rauthy_sub.starts_with("demo:")) {
+            return Ok(true);
+        }
+        // Сессия открыта до того, как мы стали хранить ID-токен, или уже отозвана с другого устройства.
+        let Some(id_token) = s.id_token else { return Ok(false) };
+        match self.deps.identity.end_session(&id_token).await {
+            Ok(()) => Ok(true),
+            Err(e) => {
+                eprintln!("выход из Rauthy: {e}");
+                Ok(false)
             }
         }
-        Ok(self.deps.identity.logout_url(&format!("{}/", self.config.base_url)).await)
     }
 
     /// «Выйти везде»: отозвать все сессии, кроме текущей.
@@ -1002,6 +1060,14 @@ impl Memberships for ProjectService {
 
 #[async_trait]
 impl Authenticator for ProjectService {
+    async fn needs_consent(&self, user_id: Uuid) -> AppResult<bool> {
+        if self.access.has_consent(user_id, CONSENT_VERSION).await? {
+            return Ok(false);
+        }
+        // Гость и демо-пользователи — не люди: их данные вымышлены, у гостя общий аккаунт на всех.
+        Ok(self.repo.user(user_id).await?.is_some_and(|u| !u.rauthy_sub.starts_with("demo:")))
+    }
+
     async fn authenticate(&self, credential: &Credential) -> AppResult<Option<Identity>> {
         let now = Utc::now();
         match credential {

@@ -369,6 +369,14 @@ SEED_DEMO=0
 # Кнопка «Посмотреть демо» на лендинге (гость — только просмотр демо-семьи). 0 — убрать.
 GUEST_DEMO=1
 CONTACT_EMAIL=${ADMIN_EMAIL}
+# Сведения для /consent и /privacy (шаг 12.1): со значением с пробелами — в двойных кавычках.
+LEGAL_OPERATOR_NAME=
+LEGAL_OPERATOR_ADDRESS=
+LEGAL_HOSTING=
+LEGAL_SERVER_LOCATION=
+LEGAL_EMAIL_SERVICE=
+LEGAL_BACKUP_LOCATION=
+LEGAL_MAIL_RETENTION=
 # Приложение за Caddy: IP клиента — из X-Forwarded-For.
 TRUST_PROXY=1
 RATE_LIMIT_PER_MIN=600
@@ -529,6 +537,23 @@ ${DOMAIN} {
 }
 
 ${AUTH_DOMAIN} {
+	@auth_home {
+		path /auth/v1 /auth/v1/
+		header Sec-Fetch-Mode navigate
+	}
+	redir @auth_home https://${DOMAIN}/ 302
+	@auth_account {
+		path /auth/v1/account
+		header Sec-Fetch-Mode navigate
+		not query redirect_uri=*
+	}
+	redir @auth_account /auth/v1/account?{query}&redirect_uri=https://${DOMAIN} 302
+	@auth_register {
+		path /auth/v1/users/register
+		header Sec-Fetch-Mode navigate
+		not vars_regexp {http.request.uri.query.redirect_uri} ^https://${DOMAIN}/auth/registered
+	}
+	redir @auth_register https://${DOMAIN}/auth/register 302
 	reverse_proxy 127.0.0.1:8443
 }
 EOF
@@ -541,6 +566,23 @@ sudo journalctl -u caddy -n 50 --no-pager
 
 ```
 ${DOMAIN} {
+	@auth_home {
+		path /auth/v1 /auth/v1/
+		header Sec-Fetch-Mode navigate
+	}
+	redir @auth_home https://${DOMAIN}/ 302
+	@auth_account {
+		path /auth/v1/account
+		header Sec-Fetch-Mode navigate
+		not query redirect_uri=*
+	}
+	redir @auth_account /auth/v1/account?{query}&redirect_uri=https://${DOMAIN} 302
+	@auth_register {
+		path /auth/v1/users/register
+		header Sec-Fetch-Mode navigate
+		not vars_regexp {http.request.uri.query.redirect_uri} ^https://${DOMAIN}/auth/registered
+	}
+	redir @auth_register https://${DOMAIN}/auth/register 302
 	handle /auth/v1* {
 		reverse_proxy 127.0.0.1:8443
 	}
@@ -549,6 +591,19 @@ ${DOMAIN} {
 	}
 }
 ```
+
+Правила `@auth_home` и `@auth_account` — выходы из Rauthy в приложение. Главная Rauthy (`/auth/v1/`), куда он отправляет
+после выхода из кабинета и по «Отмена», ведёт на главную приложения, а кабинет, открытый без адреса возврата, получает
+его — и кнопку возврата (стрелка и домик вверху). Настройками Rauthy 0.38 это не меняется. Админка (`/auth/v1/admin`)
+открывается как раньше.
+
+Правило `@auth_register` — согласие на обработку персональных данных: ссылка «Регистрация» на странице входа Rauthy ведёт
+на `/auth/register` приложения, где его дают. Без правила согласие всё равно спросят — при первом входе, но email, имя и
+часовой пояс Rauthy получит раньше.
+
+**На уже развёрнутом сервере** — один раз: `sudo /srv/family-budget/scripts/deploy-vds.sh sign-in`. Команда добавит эти
+правила (прежний файл останется рядом с суффиксом `.bak.<дата>`) и оформит страницы Rauthy (шаг 11.5). Caddyfile,
+изменённый вручную, она не перезаписывает, а показывает, что в него добавить.
 
 В логе должно появиться `certificate obtained successfully` для обоих доменов. Сжатие, HSTS, CSP и остальные заголовки
 безопасности ставит само приложение. Caddy перезаписывает `X-Forwarded-For` реальным IP клиента, поэтому
@@ -653,6 +708,13 @@ RAUTHY_ADMIN_API_KEY='<имя ключа>$<секрет>'
 
 Затем `docker compose up -d app`. Без ключа пользователь удаляет учётку в кабинете Rauthy сам.
 
+### 11.5. Страницы Rauthy в стиле приложения
+
+Цвета, логотип и название на страницах входа, регистрации и в кабинете — `deploy/rauthy/theme.sql`. Скрипт применяет его
+сам (`install`, `update`, `sign-in`), вручную — `make ENGINE=docker rauthy-theme`. Оформление, настроенное в Admin →
+Clients → `family-budget` / `rauthy` → Branding, файл не перезаписывает. Rauthy кэширует темы и клиентов, поэтому после
+правок прямо в базе его нужно перезапустить; кэш на диске для этого выключен (`HQL_CACHE_STORAGE_DISK` в `compose.yaml`).
+
 ## 12. Проверка
 
 ```bash
@@ -684,9 +746,25 @@ docker inspect -f '{{.Name}} {{.HostConfig.LogConfig.Type}} {{.HostConfig.LogCon
    пароль → снова «Проверьте почту» → «Войти» → онбординг (имя, валюта, язык).
 4. То же по ссылке-приглашению, открыв письмо в другом браузере: после входа — страница приглашения, а не онбординг.
 5. Профиль → Безопасность → включите 2FA, выйдите и войдите снова — код приходит по почте.
+6. «Выйти» — сразу лендинг приложения. «Открыть кабинет Rauthy» → кнопка со стрелкой и домиком — снова приложение.
 
 Перезагрузка: `sudo reboot`, через минуту `docker compose ps` и `curl https://budget.example.com/health`. Docker и Caddy
 стартуют сами, контейнеры поднимаются по `restart: unless-stopped`.
+
+### 12.1. Согласие и политика конфиденциальности
+
+ФИО, адрес, хостинг и почтовый сервис на страницах `/consent` и `/privacy` берутся из `.env`; в git их нет. Пока значение
+не задано, на странице видно «[ЗАПОЛНИТЬ: …]». Заполните до первых пользователей:
+
+```bash
+nano .env                                    # LEGAL_* и CONTACT_EMAIL: что где — .env.example
+docker compose up -d app
+scripts/deploy-vds.sh check                  # «согласие и политика заполнены»
+```
+
+Значение с пробелами — в двойных кавычках. Для английской и тайской страниц можно задать своё: `LEGAL_OPERATOR_NAME_EN`,
+`LEGAL_OPERATOR_NAME_TH`; иначе показывается основное. На уже развёрнутом сервере строк `LEGAL_*` в `.env` ещё нет —
+добавьте их. Меняются потом оператор, хостинг или почтовый сервис — нужна новая версия согласия (site/README.md).
 
 ## 13. Резервные копии
 
@@ -892,6 +970,9 @@ docker compose logs -f app
 | Rauthy отвечает ошибкой или блокирует запросы | Подсеть сети compose должна входить в `RAUTHY_TRUSTED_PROXIES`: `docker network inspect family-budget_default -f '{{(index .IPAM.Config 0).Subnet}}'`. Если там не `172.x`, впишите эту подсеть и выполните `docker compose up -d rauthy` |
 | Регистрация: «given `redirect_uri` not allowed» | Пустой Client URI клиента: Admin Rauthy → Clients → `family-budget` → Client URI = `https://<домен>` (шаг 11.2) или `scripts/deploy-vds.sh update` |
 | После регистрации или установки пароля — кабинет Rauthy, а не приложение | Тот же Client URI: без него ссылка «Регистрация» на странице входа Rauthy не знает, куда вернуть |
+| Из кабинета Rauthy нет кнопки возврата, после выхода в нём — страница «Rauthy» | В Caddyfile нет правил `@auth_home` и `@auth_account` (шаг 9): `sudo scripts/deploy-vds.sh sign-in`. Кнопке нужен и Client URI (шаг 11.2) |
+| «Регистрация» на странице входа Rauthy открывает форму без согласия на обработку данных | В Caddyfile нет правила `@auth_register` (шаг 9): `sudo scripts/deploy-vds.sh sign-in` |
+| После «Выйти» следующий вход снова спрашивает пароль, хотя в Rauthy вы вошли | Так и задумано, если Rauthy не подтвердил выход: причина — в `docker compose logs app` («выход из Rauthy: …») |
 | «Вход начат в другом браузере…» | Ссылка из письма открылась в другом браузере, чем вход, или cookie запрещены. Причины отказов входа — `SELECT at, details FROM fb_audit_log WHERE action = 'login_failed' ORDER BY at DESC LIMIT 20;` |
 | После входа ошибка `redirect_uri` | Admin Rauthy → Clients → `family-budget` → Redirect URIs = `https://<домен>/auth/callback` |
 | Ошибка проверки issuer при входе | `OIDC_ISSUER` должен совпадать с `issuer` из discovery (шаг 12) символ в символ, включая `https` и слеш в конце |

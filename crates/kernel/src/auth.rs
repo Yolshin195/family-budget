@@ -40,6 +40,11 @@ pub const CSRF_HEADER: &str = "x-csrf-token";
 pub const CSRF_FIELD: &str = "_csrf";
 /// Префикс личных API-токенов: по нему токен отличим от чего-то другого в заголовке.
 pub const API_TOKEN_PREFIX: &str = "fbt_";
+/// Версия текста согласия на обработку персональных данных (`site/content/consent*.md`, `extra.version`).
+/// Меняется вместе с текстом: после смены версии приложение спросит согласие у всех заново.
+pub const CONSENT_VERSION: &str = "2027-01-02";
+/// Страница согласия для вошедшего пользователя: без согласия открывается только она.
+pub const CONSENT_PATH: &str = "/auth/consent";
 /// Максимальный размер тела запроса (ТЗ, раздел 13).
 pub const MAX_BODY: usize = 64 * 1024;
 
@@ -294,6 +299,8 @@ pub trait Memberships: Send + Sync {
 pub trait Authenticator: Send + Sync {
     /// `None` — сессия/токен неизвестны, отозваны или истекли.
     async fn authenticate(&self, credential: &Credential) -> AppResult<Option<Identity>>;
+    /// Пользователь ещё не дал согласие на обработку персональных данных (версии [`CONSENT_VERSION`]).
+    async fn needs_consent(&self, user_id: Uuid) -> AppResult<bool>;
 }
 
 #[derive(Clone)]
@@ -445,6 +452,25 @@ pub fn same_origin_strict(config: &Config, headers: &HeaderMap) -> bool {
     present && same_origin(config, headers)
 }
 
+/// Ответ тому, кто ещё не дал согласие: страница — на [`CONSENT_PATH`] с возвратом, `/api` — 403.
+fn consent_required(req: &Request) -> Response {
+    let path = req.uri().path();
+    if is_api(path) {
+        return AppError::Forbidden(crate::i18n::tr(None, "err.consent", &[])).into_response();
+    }
+    // Форму и фрагмент htmx повторить нельзя — вернём в начало; приглашение открывается той же ссылкой.
+    let htmx = req.headers().contains_key("hx-request");
+    let next = match req.uri().path_and_query() {
+        Some(pq) if !htmx && (safe_method(req.method()) || path.starts_with("/join/")) => pq.as_str(),
+        _ => "/budget",
+    };
+    let to = format!("{CONSENT_PATH}?next={}", crate::web::url_encode(next));
+    if htmx {
+        return [("hx-redirect", to)].into_response();
+    }
+    Redirect::to(&to).into_response()
+}
+
 /// CSRF-проверка меняющего запроса по cookie-сессии. Тело формы буферизуется (≤ 64 КБ) и
 /// возвращается в запрос нетронутым.
 // Err — готовый ответ middleware (403, 401), как принято в axum; Ok — запрос того же размера.
@@ -500,6 +526,16 @@ async fn identify(auth: &AuthState, req: Request) -> Result<(Identity, Request),
     };
     if !auth.limiter.allow(&identity.throttle_key(), auth.config.rate_limit) {
         return Err(AppError::TooManyRequests("слишком много запросов, повторите через минуту".into()).into_response());
+    }
+    // Без согласия — только страница согласия. API-токены не проверяем: их выпускают уже из приложения, а интеграции
+    // не должны останавливаться из-за новой версии текста.
+    let on_consent_page = req.uri().path().starts_with(CONSENT_PATH);
+    if matches!(identity.via, Via::Session { .. }) && !on_consent_page {
+        match auth.authenticator.needs_consent(identity.user_id).await {
+            Ok(false) => {}
+            Ok(true) => return Err(consent_required(&req)),
+            Err(e) => return Err(e.into_response()),
+        }
     }
     let req = match (&identity.via, safe_method(req.method())) {
         (Via::Session { id_hash }, false) => check_csrf(&auth.config, id_hash, req).await?,
@@ -697,7 +733,8 @@ mod tests {
     }
 
     /// Пользователь с API-токеном (`Bearer fbt_ok`) или сессией (`fb_session=ok`).
-    struct FakeAuth;
+    /// Поле — «согласия на обработку данных ещё нет».
+    struct FakeAuth(bool);
 
     #[async_trait]
     impl Authenticator for FakeAuth {
@@ -710,6 +747,9 @@ mod tests {
                 _ => return Ok(None),
             };
             Ok(Some(Identity { user_id: Uuid::nil(), mfa: false, via }))
+        }
+        async fn needs_consent(&self, _user_id: Uuid) -> AppResult<bool> {
+            Ok(self.0)
         }
     }
 
@@ -725,7 +765,7 @@ mod tests {
     fn auth_state() -> AuthState {
         AuthState {
             config: Arc::new(Config::test()),
-            authenticator: Arc::new(FakeAuth),
+            authenticator: Arc::new(FakeAuth(false)),
             memberships: Arc::new(NoProjects),
             limiter: Arc::new(RateLimiter::new()),
         }
@@ -754,6 +794,41 @@ mod tests {
         assert_eq!(call(("cookie", "fb_session=ok")).await, StatusCode::OK, "сессия браузера проходит");
         let h: HeaderMap = [(AUTHORIZATION, "Bearer fbt_ok".parse().unwrap())].into_iter().collect();
         assert!(session_credential(&Config::test(), &h).is_none(), "страницы вне /api не берут токен из заголовка");
+    }
+
+    /// Без согласия на обработку данных сессии открыта только страница согласия.
+    #[tokio::test]
+    async fn session_without_consent_sees_only_consent_page() {
+        use axum::routing::get;
+        use tower::ServiceExt;
+        let state = AuthState { authenticator: Arc::new(FakeAuth(true)), ..auth_state() };
+        let ok = || get(|| async { "ok" }).post(|| async { "ok" });
+        let app = axum::Router::new()
+            .route("/onboarding", ok())
+            .route("/join/{code}", ok())
+            .route("/auth/consent", ok())
+            .route("/api/accounts", ok())
+            .layer(axum::middleware::from_fn_with_state(state, require_identity));
+        let call = |method: &'static str, uri: &'static str, header: Option<(&'static str, &'static str)>| {
+            let app = app.clone();
+            async move {
+                let mut req = Request::builder().method(method).uri(uri).header("cookie", "fb_session=ok");
+                if let Some((k, v)) = header {
+                    req = req.header(k, v);
+                }
+                let resp = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+                let h = |n: &str| resp.headers().get(n).map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
+                (resp.status(), h("location"), h("hx-redirect"))
+            }
+        };
+        assert_eq!(call("GET", "/auth/consent", None).await.0, StatusCode::OK);
+        let (status, to, _) = call("GET", "/onboarding?a=1", None).await;
+        assert_eq!((status, to.as_str()), (StatusCode::SEE_OTHER, "/auth/consent?next=/onboarding%3Fa%3D1"));
+        assert_eq!(call("POST", "/onboarding", None).await.1, "/auth/consent?next=/budget");
+        assert_eq!(call("POST", "/join/abc", None).await.1, "/auth/consent?next=/join/abc");
+        assert_eq!(call("GET", "/api/accounts", None).await.0, StatusCode::FORBIDDEN);
+        let (_, location, hx) = call("GET", "/onboarding", Some(("hx-request", "true"))).await;
+        assert_eq!((location.as_str(), hx.as_str()), ("", "/auth/consent?next=/budget"));
     }
 
     /// Б4: `/demo` без `Origin` и `Referer` не принимается (у него нет ни сессии, ни CSRF-токена).

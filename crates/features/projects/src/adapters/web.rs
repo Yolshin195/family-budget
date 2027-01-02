@@ -11,9 +11,9 @@ use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use chrono::{DateTime, Utc};
 use kernel::auth::{
-    Csrf, CurrentUser, Identity, LANG_COOKIE, MaybeUser, PROJECT_COOKIE, RequestMeta, Role, Theme, Via, cookie,
-    request_lang, same_origin, same_origin_strict, session_cookie, session_credential, session_csrf, set_cookie,
-    set_cookie_at,
+    Authenticator, CONSENT_PATH, CONSENT_VERSION, Csrf, CurrentUser, Identity, LANG_COOKIE, MaybeUser, PROJECT_COOKIE,
+    RequestMeta, Role, Theme, Via, cookie, request_lang, same_origin, same_origin_strict, session_cookie,
+    session_credential, session_csrf, set_cookie, set_cookie_at,
 };
 use kernel::config::Config;
 use kernel::crypto::ct_eq;
@@ -24,7 +24,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::domain::{
-    ApiToken, AuditEvent, InviteState, PendingLogin, ProjectKind, SessionRecord, TOKEN_TERMS, split_invite_code,
+    ApiToken, AuditEvent, InviteState, PENDING_CONSENT_TTL, PendingConsent, PendingLogin, ProjectKind, SessionRecord,
+    TOKEN_TERMS, split_invite_code,
 };
 use crate::service::{InvitePreview, ProjectService, ProjectView};
 
@@ -33,15 +34,21 @@ type Svc = State<Arc<ProjectService>>;
 const YEAR: i64 = 365 * 24 * 3600;
 const SESSION_AGE: i64 = 30 * 24 * 3600;
 pub(crate) const OIDC_COOKIE: &str = "fb_oidc";
+/// Выход из Rauthy не подтверждён: следующий вход — с вопросом пароля.
+pub(crate) const RELOGIN_COOKIE: &str = "fb_relogin";
+/// Дольше живёт только сама сессия приложения: сессия Rauthy — до 10 часов.
+const RELOGIN_SECS: i64 = 24 * 3600;
 /// Приглашение, открытое до входа: после входа или регистрации в Rauthy человек вернётся к нему.
 const JOIN_COOKIE: &str = "fb_join";
 const JOIN_AGE: i64 = 24 * 3600;
+/// Согласие, отмеченное перед регистрацией: записывается при первом входе.
+pub(crate) const CONSENT_COOKIE: &str = "fb_consent";
 
 /// Публичные страницы (без авторизации), от корня сайта.
 pub fn public(service: Arc<ProjectService>) -> Router {
     Router::new()
         .route("/auth/login", get(login))
-        .route("/auth/register", get(register))
+        .route("/auth/register", get(register_form).post(register))
         .route("/auth/registered", get(registered))
         .route("/auth/callback", get(callback))
         .route("/auth/logout", get(logout_page).post(logout))
@@ -57,6 +64,8 @@ pub fn account(service: Arc<ProjectService>) -> Router {
     Router::new()
         .route("/onboarding", get(onboarding_form).post(onboarding))
         .route("/join/{code}", post(join))
+        .route(CONSENT_PATH, get(consent_form).post(consent))
+        .route("/auth/consent/delete-account", post(consent_delete_account))
         .with_state(service)
 }
 
@@ -195,7 +204,8 @@ async fn login(State(svc): Svc, headers: HeaderMap, Query(q): Query<NextQuery>) 
     if !svc.oidc_enabled() {
         return render(&AuthPage { next: crate::domain::safe_next(&q.next), ..AuthPage::new(&svc, lang) });
     }
-    let (url, pending) = svc.begin_login(&q.next, lang).await?;
+    let force = cookie(&headers, RELOGIN_COOKIE).is_some();
+    let (url, pending) = svc.begin_login(&q.next, lang, force).await?;
     let c = set_cookie_at(
         svc.config(),
         OIDC_COOKIE,
@@ -219,20 +229,196 @@ fn registration_return(base_url: &str, next: &str) -> String {
     }
 }
 
-/// «Создать бюджет»: страница регистрации Rauthy, после неё — «Проверьте почту» и обычный вход. Ссылки
-/// «Войти» на ней нет, поэтому вошедшего туда не отправляем — сразу в приложение.
-async fn register(State(svc): Svc, headers: HeaderMap, Query(q): Query<NextQuery>) -> Response {
-    if signed_in(&svc, &headers).await {
-        return see_other(&crate::domain::safe_next(&q.next));
+/// Вместо регистрации: вошедшему — сразу приложение, без Rauthy (разработка) — страница входа.
+async fn instead_of_registration(svc: &ProjectService, headers: &HeaderMap, next: &str) -> Option<Response> {
+    let next = crate::domain::safe_next(next);
+    if signed_in(svc, headers).await {
+        return Some(see_other(&next));
     }
-    match &svc.config().oidc {
-        Some(o) if svc.oidc_enabled() => {
-            let back = registration_return(&svc.config().base_url, &q.next);
-            Redirect::to(&format!("{}?redirect_uri={}", o.register_url, kernel::web::url_encode(&back))).into_response()
-        }
-        _ => Redirect::to(&format!("/auth/login?next={}", kernel::web::url_encode(&crate::domain::safe_next(&q.next))))
-            .into_response(),
+    (!svc.oidc_enabled()).then(|| see_other(&format!("/auth/login?next={}", kernel::web::url_encode(&next))))
+}
+
+/// «Создать бюджет»: сначала согласие на обработку персональных данных (152-ФЗ, ст. 9), потом регистрация в Rauthy.
+async fn register_form(State(svc): Svc, headers: HeaderMap, Query(q): Query<NextQuery>) -> PageResult {
+    if let Some(r) = instead_of_registration(&svc, &headers, &q.next).await {
+        return Ok(r);
     }
+    render(&ConsentPage::new(lang_of(&headers), crate::domain::safe_next(&q.next)))
+}
+
+/// Согласие отмечено: запомнить его в подписанной cookie до первого входа и открыть регистрацию Rauthy, после неё —
+/// «Проверьте почту» и обычный вход. Ни сессии, ни CSRF-токена ещё нет, поэтому `Origin` обязателен.
+async fn register(State(svc): Svc, headers: HeaderMap, Form(f): Form<ConsentForm>) -> PageResult {
+    let cfg = svc.config();
+    if !same_origin_strict(cfg, &headers) {
+        return Err(PageError(AppError::Forbidden("CSRF: запрос с чужого сайта".into())));
+    }
+    if let Some(r) = instead_of_registration(&svc, &headers, &f.next).await {
+        return Ok(r);
+    }
+    let lang = lang_of(&headers);
+    if !f.given() {
+        return consent_missing(ConsentPage::new(lang, crate::domain::safe_next(&f.next)));
+    }
+    let given = PendingConsent { version: CONSENT_VERSION.into(), lang, given_at: Utc::now() };
+    let c = set_cookie_at(cfg, CONSENT_COOKIE, &seal_consent(cfg, &given), PENDING_CONSENT_TTL.num_seconds(), "/auth");
+    let back = registration_return(&cfg.base_url, &f.next);
+    let register_url = cfg.oidc.as_ref().map(|o| o.register_url.as_str()).unwrap_or_default();
+    let to = format!("{register_url}?redirect_uri={}", kernel::web::url_encode(&back));
+    Ok((AppendHeaders([c]), Redirect::to(&to)).into_response())
+}
+
+// ---------------------------------------------------------------- согласие на обработку персональных данных
+
+#[derive(Serialize, Deserialize)]
+struct ConsentCookie {
+    v: String,
+    l: String,
+    t: i64,
+}
+
+pub(crate) fn seal_consent(cfg: &Config, c: &PendingConsent) -> String {
+    let c = ConsentCookie { v: c.version.clone(), l: c.lang.code().into(), t: c.given_at.timestamp() };
+    cfg.signer.seal("consent", &serde_json::to_string(&c).unwrap_or_default())
+}
+
+fn open_consent(cfg: &Config, headers: &HeaderMap) -> Option<PendingConsent> {
+    let json = cfg.signer.open("consent", &cookie(headers, CONSENT_COOKIE)?)?;
+    let c: ConsentCookie = serde_json::from_str(&json).ok()?;
+    Some(PendingConsent { version: c.v, lang: Lang::parse(&c.l)?, given_at: DateTime::from_timestamp(c.t, 0)? })
+}
+
+/// Галочка «Даю согласие…» — перед регистрацией и при первом входе, если её ещё не ставили.
+#[derive(Template)]
+#[template(path = "projects/consent.html")]
+struct ConsentPage {
+    lang: Lang,
+    langs: [Lang; 3],
+    next: String,
+    version: &'static str,
+    /// Человек нажал «Продолжить» без галочки.
+    missing: bool,
+    /// Вошедший пользователь; `None` — регистрация.
+    user: Option<ConsentUser>,
+}
+
+struct ConsentUser {
+    csrf: String,
+    email: String,
+    /// Ошибка удаления аккаунта.
+    error: Option<String>,
+}
+
+impl ConsentPage {
+    fn new(lang: Lang, next: String) -> Self {
+        Self { lang, langs: Lang::ALL, next, version: CONSENT_VERSION, missing: false, user: None }
+    }
+    fn t(&self, key: &str) -> String {
+        t(self.lang, key)
+    }
+    fn asset(&self, name: &str) -> String {
+        kernel::web::asset_url(name)
+    }
+    fn icon(&self, name: &str) -> String {
+        kernel::web::icon_href(name)
+    }
+    fn action(&self) -> &'static str {
+        if self.user.is_some() { CONSENT_PATH } else { "/auth/register" }
+    }
+    /// Эта же страница — для переключателя языка.
+    fn back(&self) -> String {
+        kernel::web::url_encode(&format!("{}?next={}", self.action(), self.next)).replace('/', "%2F")
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ConsentForm {
+    consent: String,
+    /// Версия текста, с которой открыта страница: пока её читали, текст мог смениться.
+    version: String,
+    next: String,
+    confirm: String,
+}
+
+impl ConsentForm {
+    fn given(&self) -> bool {
+        self.consent == "1" && self.version == CONSENT_VERSION
+    }
+}
+
+fn consent_missing(page: ConsentPage) -> PageResult {
+    let mut resp = render(&ConsentPage { missing: true, ..page })?;
+    *resp.status_mut() = axum::http::StatusCode::UNPROCESSABLE_ENTITY;
+    Ok(resp)
+}
+
+async fn consent_page(
+    svc: &ProjectService,
+    headers: &HeaderMap,
+    user: Uuid,
+    csrf: String,
+    next: &str,
+    error: Option<String>,
+) -> Result<ConsentPage, PageError> {
+    let u = svc.user(user).await?;
+    let lang = request_lang(headers).unwrap_or(u.lang);
+    let user = Some(ConsentUser { csrf, email: u.email, error });
+    Ok(ConsentPage { user, ..ConsentPage::new(lang, crate::domain::safe_next(next)) })
+}
+
+/// Вошёл без согласия (регистрация прямо в Rauthy, другой браузер, новая версия текста) — просим его здесь.
+async fn consent_form(
+    State(svc): Svc,
+    headers: HeaderMap,
+    Extension(user): Extension<CurrentUser>,
+    Extension(csrf): Extension<Csrf>,
+    Query(q): Query<NextQuery>,
+) -> PageResult {
+    if !svc.needs_consent(user.id).await? {
+        return Ok(see_other(&crate::domain::safe_next(&q.next)));
+    }
+    render(&consent_page(&svc, &headers, user.id, csrf.0, &q.next, None).await?)
+}
+
+async fn consent(
+    State(svc): Svc,
+    headers: HeaderMap,
+    Extension(user): Extension<CurrentUser>,
+    Extension(csrf): Extension<Csrf>,
+    Extension(meta): Extension<RequestMeta>,
+    Form(f): Form<ConsentForm>,
+) -> PageResult {
+    let page = consent_page(&svc, &headers, user.id, csrf.0, &f.next, None).await?;
+    if !f.given() {
+        return consent_missing(page);
+    }
+    svc.give_consent(user.id, page.lang, Utc::now(), "sign_in", &meta).await?;
+    Ok(see_other(&page.next))
+}
+
+/// Не согласен — можно сразу удалить аккаунт: профиль без согласия закрыт.
+async fn consent_delete_account(
+    State(svc): Svc,
+    headers: HeaderMap,
+    Extension(user): Extension<CurrentUser>,
+    Extension(csrf): Extension<Csrf>,
+    Extension(meta): Extension<RequestMeta>,
+    Form(f): Form<ConsentForm>,
+) -> PageResult {
+    let mut page = consent_page(&svc, &headers, user.id, csrf.0, &f.next, None).await?;
+    let error = match delete_confirmed(&svc, user.id, &f.confirm, &meta).await {
+        Ok(Some(resp)) => return Ok(resp),
+        Ok(None) => page.t("confirm_email_mismatch"),
+        Err(AppError::Validation(m) | AppError::Forbidden(m)) => m,
+        Err(e) => return Err(PageError(e)),
+    };
+    if let Some(u) = &mut page.user {
+        u.error = Some(error.trim_start_matches("confirm: ").to_string());
+    }
+    let mut resp = render(&page)?;
+    *resp.status_mut() = axum::http::StatusCode::UNPROCESSABLE_ENTITY;
+    Ok(resp)
 }
 
 /// Возврат из регистрации Rauthy — сразу после неё и ещё раз после того, как задан пароль: пароль приходит
@@ -295,14 +481,23 @@ async fn callback(
             // Приглашение — из cookie или из `next` (регистрация, законченная в другом браузере).
             let to = match cookie(&headers, JOIN_COOKIE).filter(|c| split_invite_code(c).is_some()) {
                 Some(code) => format!("/join/{code}"),
-                None if r.next.starts_with("/join/") => r.next,
+                None if r.next.starts_with("/join/") => r.next.clone(),
                 None if r.onboarding => "/onboarding".to_string(),
-                None => r.next,
+                None => r.next.clone(),
+            };
+            svc.apply_pending_consent(&r, open_consent(cfg, &headers), &meta).await?;
+            // Без согласия дальше всё равно не пустят: сразу на страницу согласия, оттуда — куда шёл.
+            let to = if svc.needs_consent(r.user_id).await? {
+                format!("{CONSENT_PATH}?next={}", kernel::web::url_encode(&to))
+            } else {
+                to
             };
             Ok((
                 AppendHeaders([
                     session_cookie(cfg, &r.raw_session, SESSION_AGE),
                     clear_pending,
+                    set_cookie_at(cfg, RELOGIN_COOKIE, "", 0, "/auth"),
+                    set_cookie_at(cfg, CONSENT_COOKIE, "", 0, "/auth"),
                     set_cookie(cfg, PROJECT_COOKIE, "", 0),
                     set_cookie(cfg, JOIN_COOKIE, "", 0),
                 ]),
@@ -332,7 +527,8 @@ struct CsrfForm {
     _csrf: String,
 }
 
-/// Выход: сессия приложения отзывается, затем — выход из Rauthy (`end_session_endpoint`).
+/// Выход: сессия приложения отзывается, сервер завершает и сессию Rauthy, человек сразу на главной приложения.
+/// Rauthy не подтвердил выход — следующий вход в этом браузере спросит пароль, а не войдёт сам.
 async fn logout(
     State(svc): Svc,
     headers: HeaderMap,
@@ -347,8 +543,13 @@ async fn logout(
     if !same_origin(cfg, &headers) || !ct_eq(&f._csrf, &csrf) {
         return PageError(AppError::Forbidden("CSRF: неверный токен формы".into())).into_response();
     }
-    let to = svc.logout(&raw, &meta).await.ok().flatten().unwrap_or_else(|| "/".into());
-    (AppendHeaders(clear), Redirect::to(&to)).into_response()
+    let done = svc.logout(&raw, &meta).await.unwrap_or(false);
+    let mut resp = (AppendHeaders(clear), Redirect::to("/")).into_response();
+    if !done {
+        let (name, value) = set_cookie_at(cfg, RELOGIN_COOKIE, "1", RELOGIN_SECS, "/auth");
+        resp = (AppendHeaders([(name, value)]), resp).into_response();
+    }
+    resp
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -622,6 +823,8 @@ struct ProfilePage {
     email: String,
     user_lang: String,
     theme: String,
+    /// Дата и версия согласия на обработку персональных данных.
+    consent: Option<(String, String)>,
     error: Option<String>,
 }
 
@@ -631,12 +834,14 @@ fn profile_ctx(page: PageCtx) -> PageCtx {
 
 async fn profile_page(svc: &ProjectService, page: PageCtx, error: Option<String>) -> PageResult {
     let u = svc.user(page.session.user_id).await?;
+    let consent = svc.last_consent(u.id).await?.map(|c| (when(&page, c.given_at), c.version));
     render(&ProfilePage {
         page: profile_ctx(page),
         name: u.display_name,
         email: u.email,
         user_lang: u.lang.upper().into(),
         theme: u.theme.as_str().into(),
+        consent,
         error,
     })
 }
@@ -672,26 +877,35 @@ async fn save_profile(State(svc): Svc, Extension(page): Extension<PageCtx>, Form
     }
 }
 
+/// Удалить аккаунт, если email введён верно (`None` — нет), и вывести из приложения.
+async fn delete_confirmed(
+    svc: &ProjectService,
+    user: Uuid,
+    confirm: &str,
+    meta: &RequestMeta,
+) -> Result<Option<Response>, AppError> {
+    let u = svc.user(user).await?;
+    if !confirm.trim().eq_ignore_ascii_case(&u.email) {
+        return Ok(None);
+    }
+    let cfg = svc.config();
+    let d = svc.delete_account(u.id, meta).await?;
+    let to = if d.rauthy { "/data-deletion?done=1" } else { "/data-deletion?done=1&rauthy=0" };
+    let clear = [session_cookie(cfg, "", 0), set_cookie(cfg, PROJECT_COOKIE, "", 0)];
+    Ok(Some((AppendHeaders(clear), Redirect::to(to)).into_response()))
+}
+
 async fn delete_account(
     State(svc): Svc,
     Extension(page): Extension<PageCtx>,
     Extension(meta): Extension<RequestMeta>,
     Form(f): Form<ProfileForm>,
 ) -> PageResult {
-    let u = svc.user(page.session.user_id).await?;
-    if !f.confirm.trim().eq_ignore_ascii_case(&u.email) {
-        let msg = kernel::i18n::t(page.lang, Some(crate::i18n::dict), "confirm_email_mismatch");
-        return profile_page(&svc, page, Some(msg)).await;
-    }
-    match svc.delete_account(u.id, &meta).await {
-        Ok(d) => {
-            let cfg = page.config.clone();
-            let to = if d.rauthy { "/data-deletion?done=1" } else { "/data-deletion?done=1&rauthy=0" };
-            Ok((
-                AppendHeaders([session_cookie(&cfg, "", 0), set_cookie(&cfg, PROJECT_COOKIE, "", 0)]),
-                Redirect::to(to),
-            )
-                .into_response())
+    match delete_confirmed(&svc, page.session.user_id, &f.confirm, &meta).await {
+        Ok(Some(resp)) => Ok(resp),
+        Ok(None) => {
+            let msg = kernel::i18n::t(page.lang, Some(crate::i18n::dict), "confirm_email_mismatch");
+            profile_page(&svc, page, Some(msg)).await
         }
         Err(AppError::Validation(m)) => profile_page(&svc, page, Some(format!("confirm: {m}"))).await,
         Err(e) => Err(PageError(e)),
@@ -848,7 +1062,7 @@ async fn security_page(
             ip: e.ip.unwrap_or_default(),
         })
         .collect();
-    let account_url = page.config.oidc.as_ref().map(|o| o.account_url.clone()).unwrap_or_default();
+    let account_url = page.config.account_link("/profile/security").unwrap_or_default();
     render(&SecurityPage {
         page,
         devices,
