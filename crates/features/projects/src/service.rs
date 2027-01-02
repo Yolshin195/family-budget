@@ -7,8 +7,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use kernel::auth::{
-    API_TOKEN_PREFIX, Authenticator, Credential, Identity, MemberRef, Memberships, ProjectRef, RequestMeta, Role,
-    SessionInfo, Theme, Via,
+    API_TOKEN_PREFIX, Authenticator, CONSENT_VERSION, Credential, Identity, MemberRef, Memberships, ProjectRef,
+    RequestMeta, Role, SessionInfo, Theme, Via,
 };
 use kernel::code::require_text;
 use kernel::config::Config;
@@ -18,10 +18,10 @@ use kernel::i18n::Lang;
 use uuid::Uuid;
 
 use crate::domain::{
-    ApiToken, AuditEvent, GUEST_SESSION_MAX, Invite, InviteState, MAX_ACTIVE_INVITES, Member, PendingLogin, Project,
-    ProjectKind, SESSION_MAX, SessionRecord, TOKEN_TERMS, User, action, check_members, family_name,
-    is_default_personal_name, normalize_currency, normalize_email, normalize_name, normalize_scopes, personal_name,
-    safe_next, split_invite_code,
+    ApiToken, AuditEvent, Consent, GUEST_SESSION_MAX, Invite, InviteState, MAX_ACTIVE_INVITES, Member, PendingConsent,
+    PendingLogin, Project, ProjectKind, SESSION_MAX, SessionRecord, TOKEN_TERMS, User, action, check_members,
+    family_name, is_default_personal_name, normalize_currency, normalize_email, normalize_name, normalize_scopes,
+    personal_name, safe_next, split_invite_code,
 };
 use crate::ports::{AccessRepository, Deps, ProjectRepository};
 
@@ -84,6 +84,8 @@ pub struct LoginResult {
     pub user_id: Uuid,
     /// Новый пользователь без проектов — сначала онбординг.
     pub onboarding: bool,
+    /// Пользователь создан этим входом: до него в приложении его не было.
+    pub created: bool,
     pub next: String,
 }
 
@@ -210,7 +212,9 @@ impl ProjectService {
         {
             self.repo.set_sub(demo.id, &login.sub).await?;
         }
-        let user = match self.repo.user_by_sub(&login.sub).await? {
+        let found = self.repo.user_by_sub(&login.sub).await?;
+        let created = found.is_none();
+        let user = match found {
             Some(u) => {
                 self.repo.update_user_identity(u.id, &email, &name, login.picture.as_deref()).await?;
                 u
@@ -239,7 +243,7 @@ impl ProjectService {
         ))
         .await;
         let onboarding = self.repo.projects_of(user.id).await?.is_empty();
-        Ok(LoginResult { raw_session: raw, user_id: user.id, onboarding, next: pending.next.clone() })
+        Ok(LoginResult { raw_session: raw, user_id: user.id, onboarding, created, next: pending.next.clone() })
     }
 
     /// Вход не удался: пользователь видит общий текст, подробности (ответ Rauthy, ошибка проверки
@@ -247,6 +251,43 @@ impl ProjectService {
     pub async fn login_failed(&self, meta: &RequestMeta, details: &[(&str, &str)]) {
         let details: Vec<(&str, String)> = details.iter().map(|(k, v)| (*k, v.chars().take(300).collect())).collect();
         self.audit(audit_event(None, None, action::LOGIN_FAILED, meta, &details)).await;
+    }
+
+    // ------------------------------------------------------------ согласие на обработку персональных данных
+
+    /// Записать согласие с текущей версией текста. `source` — где поставлена галочка (для журнала).
+    pub async fn give_consent(
+        &self,
+        user_id: Uuid,
+        lang: Lang,
+        given_at: DateTime<Utc>,
+        source: &str,
+        meta: &RequestMeta,
+    ) -> AppResult<()> {
+        let c = Consent { user_id, version: CONSENT_VERSION.into(), lang, given_at };
+        if self.access.insert_consent(&c).await? {
+            let details = [("version", c.version), ("lang", lang.code().into()), ("source", source.into())];
+            self.audit(audit_event(Some(user_id), None, action::CONSENT_GIVEN, meta, &details)).await;
+        }
+        Ok(())
+    }
+
+    /// Согласие, отмеченное перед регистрацией в этом же браузере, — только пользователю, которого создал этот вход:
+    /// у уже существующего галочку мог поставить другой человек за тем же компьютером.
+    pub async fn apply_pending_consent(
+        &self,
+        login: &LoginResult,
+        pending: Option<PendingConsent>,
+        meta: &RequestMeta,
+    ) -> AppResult<()> {
+        match pending.filter(|p| login.created && p.valid(CONSENT_VERSION, Utc::now())) {
+            Some(p) => self.give_consent(login.user_id, p.lang, p.given_at, "registration", meta).await,
+            None => Ok(()),
+        }
+    }
+
+    pub async fn last_consent(&self, user_id: Uuid) -> AppResult<Option<Consent>> {
+        self.access.last_consent(user_id).await
     }
 
     async fn open_session(
@@ -1019,6 +1060,14 @@ impl Memberships for ProjectService {
 
 #[async_trait]
 impl Authenticator for ProjectService {
+    async fn needs_consent(&self, user_id: Uuid) -> AppResult<bool> {
+        if self.access.has_consent(user_id, CONSENT_VERSION).await? {
+            return Ok(false);
+        }
+        // Гость и демо-пользователи — не люди: их данные вымышлены, у гостя общий аккаунт на всех.
+        Ok(self.repo.user(user_id).await?.is_some_and(|u| !u.rauthy_sub.starts_with("demo:")))
+    }
+
     async fn authenticate(&self, credential: &Credential) -> AppResult<Option<Identity>> {
         let now = Utc::now();
         match credential {

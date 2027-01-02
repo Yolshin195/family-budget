@@ -26,10 +26,13 @@ on:
   push:
     branches: [main]
     # Всё, что читают docker build и cargo build. rust-toolchain.toml пока нет, но cargo подхватит его из контекста
-    # сборки. FEATURE.md и прочие *.md в crates/ в бинарник не попадают.
+    # сборки. FEATURE.md и прочие *.md в crates/ в бинарник не попадают,
+    # согласие и политика из site/content — попадают (crates/features/site/src/documents.rs).
     paths:
       - 'crates/**'
       - '!**.md'
+      - 'site/content/consent*.md'
+      - 'site/content/privacy*.md'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'Dockerfile'

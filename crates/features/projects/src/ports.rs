@@ -10,7 +10,8 @@ use kernel::i18n::Lang;
 use uuid::Uuid;
 
 use crate::domain::{
-    AccessToken, ApiToken, AuditEvent, Invite, Member, Project, ProjectKind, SessionRecord, User, VerifiedLogin,
+    AccessToken, ApiToken, AuditEvent, Consent, Invite, Member, Project, ProjectKind, SessionRecord, User,
+    VerifiedLogin,
 };
 
 /// Пользователи, проекты, участники.
@@ -90,6 +91,12 @@ pub trait AccessRepository: Send + Sync {
     async fn revoke_token(&self, user_id: Uuid, id: Uuid, at: DateTime<Utc>) -> AppResult<bool>;
     /// Отозвать токены пользователя в проекте (вышел из проекта).
     async fn revoke_project_tokens(&self, user_id: Uuid, project_id: Uuid, at: DateTime<Utc>) -> AppResult<()>;
+
+    /// Записать согласие; повторное согласие с той же версией ничего не меняет (`false`).
+    async fn insert_consent(&self, c: &Consent) -> AppResult<bool>;
+    async fn has_consent(&self, user_id: Uuid, version: &str) -> AppResult<bool>;
+    /// Последнее согласие пользователя.
+    async fn last_consent(&self, user_id: Uuid) -> AppResult<Option<Consent>>;
 
     async fn audit(&self, e: &AuditEvent) -> AppResult<()>;
     async fn audit_of(&self, user_id: Uuid, limit: i64) -> AppResult<Vec<AuditEvent>>;

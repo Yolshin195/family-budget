@@ -478,6 +478,9 @@ check_dns() {
 # Выходы из Rauthy в приложение. Свою главную (/auth/v1/) Rauthy показывает после выхода из кабинета и по «Отмена», а
 # кабинет без redirect_uri — без кнопки возврата: обычному человеку оттуда не выбраться. Только для переходов браузера
 # (Sec-Fetch-Mode: navigate): запросы самих страниц Rauthy идут как шли.
+# @auth_register: ссылка «Регистрация» на странице входа Rauthy обходит согласие на обработку персональных данных —
+# ведём на /auth/register приложения. Оттуда человек приходит с redirect_uri=https://<домен>/auth/registered.
+# caddy_exits [no-register] — no-register: какими правила были до согласия.
 caddy_exits() {
   cat <<EOF
 	@auth_home {
@@ -492,12 +495,22 @@ caddy_exits() {
 	}
 	redir @auth_account /auth/v1/account?{query}&redirect_uri=https://${DOMAIN} 302
 EOF
+  [ "${1:-}" != no-register ] || return 0
+  cat <<EOF
+	@auth_register {
+		path /auth/v1/users/register
+		header Sec-Fetch-Mode navigate
+		not vars_regexp {http.request.uri.query.redirect_uri} ^https://${DOMAIN//./[.]}/auth/registered
+	}
+	redir @auth_register https://${DOMAIN}/auth/register 302
+EOF
 }
 
-# caddyfile [plain] — Caddyfile для DOMAIN, AUTH_DOMAIN, ADMIN_EMAIL; plain — каким он был до «выходов».
+# caddyfile [plain|no-register] — Caddyfile для DOMAIN, AUTH_DOMAIN, ADMIN_EMAIL; plain — каким он был до «выходов»,
+# no-register — до согласия на обработку персональных данных.
 caddyfile() {
   local exits=''
-  [ "${1:-}" = plain ] || exits=$(caddy_exits)$'\n'
+  [ "${1:-}" = plain ] || exits=$(caddy_exits "${1:-}")$'\n'
   if [ -n "$AUTH_DOMAIN" ]; then
     cat <<EOF
 {
@@ -532,7 +545,18 @@ EOF
 }
 
 CADDYFILE=/etc/caddy/Caddyfile
-caddy_exits_ok() { grep -q '@auth_home' "$CADDYFILE" && grep -q '@auth_account' "$CADDYFILE"; }
+caddy_exits_ok() {
+  local rule
+  for rule in @auth_home @auth_account @auth_register; do grep -q "$rule" "$CADDYFILE" || return 1; done
+}
+# Файл в точности такой, каким его записал этот скрипт (сейчас или в прежней версии), — его можно обновить.
+caddyfile_ours() {
+  local kind
+  for kind in '' plain no-register; do
+    if caddyfile "$kind" | cmp -s - "$CADDYFILE"; then return 0; fi
+  done
+  return 1
+}
 
 install_caddyfile() {
   step "Конфигурация Caddy (шаг 9)"
@@ -793,10 +817,10 @@ cmd_sign_in() {
   [ "$AUTH_DOMAIN" != "$DOMAIN" ] || AUTH_DOMAIN=''
   step "Оформление страниц Rauthy (шаг 11.5)"
   rauthy_theme
-  if caddyfile | cmp -s - "$CADDYFILE" || caddyfile plain | cmp -s - "$CADDYFILE"; then
+  if caddyfile_ours; then
     install_caddyfile
   elif caddy_exits_ok; then
-    info "$CADDYFILE настроен вручную, возврат в приложение в нём есть"
+    info "$CADDYFILE настроен вручную, правила для страниц Rauthy в нём есть"
   else
     # В файле есть что-то своё (другие сайты, настройки) — не перезаписываем.
     warn "$CADDYFILE изменён вручную — не трогаю. Добавьте в блок ${AUTH_DOMAIN:-$DOMAIN} и выполните sudo systemctl reload caddy:
@@ -858,7 +882,7 @@ cmd_check() {
   check_item "issuer Rauthy совпадает с OIDC_ISSUER ($(env_get OIDC_ISSUER))" issuer_matches
   check_item "$base/health отвечает ok" http_ok "$base/health"
   check_item "Client URI клиента family-budget = $base (регистрация, шаг 8.2)" client_uri_ok
-  check_item "со страниц Rauthy есть возврат в приложение (Caddyfile, шаг 9)" caddy_exits_ok
+  check_item "со страниц Rauthy есть возврат в приложение, регистрация идёт через согласие (Caddyfile, шаг 9)" caddy_exits_ok
   check_item "HTTPS с заголовком Strict-Transport-Security" has_hsts "$base/"
   check_item "порты 8080, 8443, 5432 — только на 127.0.0.1" ports_local
   check_item "логи контейнеров с ротацией (шаг 4.2)" logs_limited
@@ -897,7 +921,7 @@ cmd_update() {
   wait_app
   fix_client_uri
   rauthy_theme
-  caddy_exits_ok || warn "со страниц Rauthy нет возврата в приложение: выполните один раз sudo $APP_DIR/scripts/deploy-vds.sh sign-in (шаг 9)"
+  caddy_exits_ok || warn "в Caddyfile не хватает правил для страниц Rauthy (возврат в приложение, согласие при регистрации): выполните один раз sudo $APP_DIR/scripts/deploy-vds.sh sign-in (шаг 9)"
   as_app docker image prune -f >/dev/null
   rm -f .auto-update-failed
   ok "работает $(running_tag || env_get APP_IMAGE_TAG)"

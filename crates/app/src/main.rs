@@ -1,9 +1,9 @@
 //! Семейная бухгалтерия — веб-интерфейс (Askama + Tailwind + htmx) и REST API (архитектура rust-hex-api, см. arch.toml).
 //!
 //! Маршруты:
-//! - публичные: `/` (лендинг), `/privacy`, `/terms`, `/data-deletion`, `/sitemap.xml`, `/robots.txt`,
+//! - публичные: `/` (лендинг), `/privacy`, `/consent`, `/terms`, `/data-deletion`, `/sitemap.xml`, `/robots.txt`,
 //!   `/auth/login|register|registered|callback|logout` (вход через Rauthy), `/demo`, `/lang/{ru|en|th}`, `/static/…`;
-//! - аккаунт (вход есть, проекта может не быть): `/onboarding`;
+//! - аккаунт (вход есть, проекта может не быть): `/onboarding`, `/auth/consent` (согласие на обработку данных);
 //! - приложение: `/<фича>/…` — страницы, `/api/<фича>/…` — REST; cookie-сессия или API-токен;
 //! - `/docs` — Swagger UI (только в разработке).
 

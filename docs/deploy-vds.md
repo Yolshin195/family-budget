@@ -540,6 +540,12 @@ ${AUTH_DOMAIN} {
 		not query redirect_uri=*
 	}
 	redir @auth_account /auth/v1/account?{query}&redirect_uri=https://${DOMAIN} 302
+	@auth_register {
+		path /auth/v1/users/register
+		header Sec-Fetch-Mode navigate
+		not vars_regexp {http.request.uri.query.redirect_uri} ^https://${DOMAIN}/auth/registered
+	}
+	redir @auth_register https://${DOMAIN}/auth/register 302
 	reverse_proxy 127.0.0.1:8443
 }
 EOF
@@ -563,6 +569,12 @@ ${DOMAIN} {
 		not query redirect_uri=*
 	}
 	redir @auth_account /auth/v1/account?{query}&redirect_uri=https://${DOMAIN} 302
+	@auth_register {
+		path /auth/v1/users/register
+		header Sec-Fetch-Mode navigate
+		not vars_regexp {http.request.uri.query.redirect_uri} ^https://${DOMAIN}/auth/registered
+	}
+	redir @auth_register https://${DOMAIN}/auth/register 302
 	handle /auth/v1* {
 		reverse_proxy 127.0.0.1:8443
 	}
@@ -576,6 +588,10 @@ ${DOMAIN} {
 после выхода из кабинета и по «Отмена», ведёт на главную приложения, а кабинет, открытый без адреса возврата, получает
 его — и кнопку возврата (стрелка и домик вверху). Настройками Rauthy 0.38 это не меняется. Админка (`/auth/v1/admin`)
 открывается как раньше.
+
+Правило `@auth_register` — согласие на обработку персональных данных: ссылка «Регистрация» на странице входа Rauthy ведёт
+на `/auth/register` приложения, где его дают. Без правила согласие всё равно спросят — при первом входе, но email, имя и
+часовой пояс Rauthy получит раньше.
 
 **На уже развёрнутом сервере** — один раз: `sudo /srv/family-budget/scripts/deploy-vds.sh sign-in`. Команда добавит эти
 правила (прежний файл останется рядом с суффиксом `.bak.<дата>`) и оформит страницы Rauthy (шаг 11.5). Caddyfile,
@@ -932,6 +948,7 @@ docker compose logs -f app
 | Регистрация: «given `redirect_uri` not allowed» | Пустой Client URI клиента: Admin Rauthy → Clients → `family-budget` → Client URI = `https://<домен>` (шаг 11.2) или `scripts/deploy-vds.sh update` |
 | После регистрации или установки пароля — кабинет Rauthy, а не приложение | Тот же Client URI: без него ссылка «Регистрация» на странице входа Rauthy не знает, куда вернуть |
 | Из кабинета Rauthy нет кнопки возврата, после выхода в нём — страница «Rauthy» | В Caddyfile нет правил `@auth_home` и `@auth_account` (шаг 9): `sudo scripts/deploy-vds.sh sign-in`. Кнопке нужен и Client URI (шаг 11.2) |
+| «Регистрация» на странице входа Rauthy открывает форму без согласия на обработку данных | В Caddyfile нет правила `@auth_register` (шаг 9): `sudo scripts/deploy-vds.sh sign-in` |
 | После «Выйти» следующий вход снова спрашивает пароль, хотя в Rauthy вы вошли | Так и задумано, если Rauthy не подтвердил выход: причина — в `docker compose logs app` («выход из Rauthy: …») |
 | «Вход начат в другом браузере…» | Ссылка из письма открылась в другом браузере, чем вход, или cookie запрещены. Причины отказов входа — `SELECT at, details FROM fb_audit_log WHERE action = 'login_failed' ORDER BY at DESC LIMIT 20;` |
 | После входа ошибка `redirect_uri` | Admin Rauthy → Clients → `family-budget` → Redirect URIs = `https://<домен>/auth/callback` |

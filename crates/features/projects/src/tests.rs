@@ -4,15 +4,19 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use axum::http::StatusCode;
 use chrono::{Duration, Utc};
-use kernel::auth::{Authenticator, Credential, Memberships, RequestMeta, Role, Via};
+use kernel::auth::{
+    Authenticator, CONSENT_VERSION, Credential, Csrf, CurrentUser, Memberships, RequestMeta, Role, Via,
+};
 use kernel::config::Config;
 use kernel::error::{AppError, AppResult};
 use kernel::i18n::Lang;
 use uuid::Uuid;
 
 use crate::adapters::memory::InMemoryProjectRepository;
-use crate::domain::{AccessToken, InviteState, PendingLogin, ProjectKind, VerifiedLogin};
+use crate::adapters::web::CONSENT_COOKIE;
+use crate::domain::{AccessToken, InviteState, PendingConsent, PendingLogin, ProjectKind, VerifiedLogin};
 use crate::ports::{AuthRequest, Deps, IdentityProvider, MemberDirectory, ProjectBootstrap, ProjectPurge};
 use crate::service::ProjectService;
 
@@ -728,24 +732,265 @@ fn failed_reasons(repo: &InMemoryProjectRepository) -> Vec<String> {
         .collect()
 }
 
-/// «Создать бюджет»: Rauthy возвращает на «Проверьте почту» (`/auth/registered`), а не на форму входа —
-/// пароля у человека ещё нет. Приглашение едет в адресе возврата: ссылку из письма часто открывают в
-/// другом браузере, где cookie приглашения нет.
+/// «Создать бюджет»: после галочки согласия — регистрация Rauthy, которая возвращает на «Проверьте почту»
+/// (`/auth/registered`), а не на форму входа: пароля у человека ещё нет. Приглашение едет в адресе возврата:
+/// ссылку из письма часто открывают в другом браузере, где cookie приглашения нет.
 #[tokio::test]
 async fn registration_returns_to_check_email_page_with_invite() {
-    let (_, location, _, _) = public_get(env_with(oidc_config()), "/auth/register", None).await;
-    assert_eq!(
-        location,
-        "https://auth.test/auth/v1/users/register?redirect_uri=http%3A//localhost%3A8080/auth/registered"
-    );
-    let (_, location, _, _) = public_get(env_with(oidc_config()), "/auth/register?next=/join/abc.def", None).await;
-    assert_eq!(
-        location,
-        "https://auth.test/auth/v1/users/register?redirect_uri=http%3A//localhost%3A8080/auth/registered%3Fnext%3D/join/abc.def"
-    );
-    let (_, location, _, _) =
-        public_get(env_with(oidc_config()), "/auth/register?next=https://evil.example", None).await;
-    assert!(location.ends_with("/auth/registered"), "чужой адрес не передаётся: {location}");
+    let form = |next: &str| format!("consent=1&version={CONSENT_VERSION}&next={next}");
+    for (next, back) in [
+        ("", "registered"),
+        ("/join/abc.def", "registered%3Fnext%3D/join/abc.def"),
+        ("https://evil.example", "registered"),
+    ] {
+        let r = send(&oidc_app(&env_with(oidc_config())), "/auth/register", None, Some(&form(next)), Some(OUR)).await;
+        assert_eq!(r.status, StatusCode::SEE_OTHER);
+        assert_eq!(
+            r.location,
+            format!("https://auth.test/auth/v1/users/register?redirect_uri=http%3A//localhost%3A8080/auth/{back}")
+        );
+        let c = r.cookie(CONSENT_COOKIE).expect("отметка ждёт первого входа");
+        assert!(c.contains("HttpOnly") && c.contains("Path=/auth"), "{c}");
+    }
+}
+
+// ---------------------------------------------------------------- согласие на обработку персональных данных
+
+const OUR: &str = "http://localhost:8080";
+
+struct Reply {
+    status: StatusCode,
+    location: String,
+    cookies: Vec<String>,
+    html: String,
+}
+
+impl Reply {
+    /// Непустая cookie из ответа.
+    fn cookie(&self, name: &str) -> Option<&String> {
+        let empty = format!("{name}=;");
+        self.cookies.iter().find(|c| c.starts_with(&format!("{name}=")) && !c.starts_with(&empty))
+    }
+}
+
+/// Публичные страницы и страницы без проекта — на одном окружении, чтобы проверить несколько шагов подряд.
+/// Вошедший — `Me` (как его кладёт middleware `require_identity`).
+fn oidc_app(e: &Env) -> axum::Router {
+    oidc_app_as(e, Uuid::nil())
+}
+
+fn oidc_app_as(e: &Env, user: Uuid) -> axum::Router {
+    let svc = Arc::new(ProjectService::new(
+        e.repo.clone(),
+        e.repo.clone(),
+        Deps {
+            bootstrap: Arc::new(e.boot.clone()),
+            purge: Arc::new(e.purge.clone()),
+            identity: Arc::new(e.rauthy.clone()),
+            people: Arc::new(e.people.clone()),
+        },
+        Arc::new(oidc_config()),
+    ));
+    let me = CurrentUser { id: user };
+    crate::adapters::web::public(svc.clone())
+        .merge(
+            crate::adapters::web::account(svc).layer(axum::Extension(me)).layer(axum::Extension(Csrf("csrf-1".into()))),
+        )
+        .layer(axum::Extension(meta()))
+}
+
+/// GET или, если есть тело формы, POST.
+async fn send(app: &axum::Router, uri: &str, cookie: Option<&str>, form: Option<&str>, origin: Option<&str>) -> Reply {
+    use axum::body::{Body, to_bytes};
+    use tower::ServiceExt;
+
+    let mut req = axum::http::Request::builder().uri(uri).method(if form.is_some() { "POST" } else { "GET" });
+    if form.is_some() {
+        req = req.header("content-type", "application/x-www-form-urlencoded");
+    }
+    for (name, value) in [("cookie", cookie), ("origin", origin)] {
+        if let Some(v) = value {
+            req = req.header(name, v);
+        }
+    }
+    let resp = app.clone().oneshot(req.body(Body::from(form.unwrap_or_default().to_string())).unwrap()).await.unwrap();
+    let all = |name: &str| -> Vec<String> {
+        resp.headers().get_all(name).iter().map(|v| v.to_str().unwrap().to_string()).collect()
+    };
+    let (status, location, cookies) = (resp.status(), all("location").join(""), all("set-cookie"));
+    let html = String::from_utf8(to_bytes(resp.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
+    Reply { status, location, cookies, html }
+}
+
+/// Возврат из Rauthy с начатым входом и, если дана, отметкой о согласии.
+async fn come_back(e: &Env, sub: &str, consent: Option<&PendingConsent>, sealed_by: &Config) -> Reply {
+    let cfg = e.svc.config();
+    let mut c =
+        format!("{}={}", crate::adapters::web::OIDC_COOKIE, crate::adapters::web::seal_pending(cfg, &pending()));
+    if let Some(p) = consent {
+        c += &format!("; {CONSENT_COOKIE}={}", crate::adapters::web::seal_consent(sealed_by, p));
+    }
+    send(&oidc_app(e), &format!("/auth/callback?code={sub}&state=state-1"), Some(&c), None, None).await
+}
+
+fn given_ago(ago: Duration) -> PendingConsent {
+    PendingConsent { version: CONSENT_VERSION.into(), lang: Lang::En, given_at: Utc::now() - ago }
+}
+
+/// Галочка пустая, с ссылками на текст согласия и на политику; с условиями использования не объединена.
+#[tokio::test]
+async fn registration_asks_for_separate_consent() {
+    let r = send(&oidc_app(&env_with(oidc_config())), "/auth/register?next=/join/abc.def", None, None, None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let input = r.html.split("<input").find(|s| s.contains("type=\"checkbox\"")).expect("галочка");
+    assert!(!input.split('>').next().unwrap().contains("checked"), "галочку ставит сам человек");
+    assert!(r.html.contains(r#"href="/consent""#) && r.html.contains(r#"href="/privacy""#));
+    assert!(!r.html.contains("/terms"), "условия — отдельно от согласия");
+    assert!(r.html.contains(r#"value="/join/abc.def""#), "приглашение не теряется");
+}
+
+/// Без галочки, со старой версией текста или с чужого сайта регистрация не открывается.
+#[tokio::test]
+async fn registration_without_consent_goes_nowhere() {
+    let app = oidc_app(&env_with(oidc_config()));
+    let ok = format!("consent=1&version={CONSENT_VERSION}");
+    for form in [format!("version={CONSENT_VERSION}"), "consent=1&version=2000-01-01".into(), "consent=1".into()] {
+        let r = send(&app, "/auth/register", None, Some(&form), Some(OUR)).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{form}");
+        assert!(r.cookie(CONSENT_COOKIE).is_none() && r.location.is_empty());
+        assert!(r.html.contains(crate::i18n::dict("consent_missing").unwrap().0));
+    }
+    for origin in [None, Some("https://evil.example")] {
+        let r = send(&app, "/auth/register", None, Some(&ok), origin).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN);
+        assert!(r.cookie(CONSENT_COOKIE).is_none());
+    }
+}
+
+/// Отмеченное до регистрации согласие записывается первому входу: пользователь, время галочки, версия, язык.
+#[tokio::test]
+async fn consent_before_registration_is_saved_on_first_login() {
+    let e = env_with(oidc_config());
+    let given = given_ago(Duration::hours(2));
+    let r = come_back(&e, "sub-anna", Some(&given), e.svc.config()).await;
+    assert_eq!(r.location, "/onboarding");
+    assert!(r.cookies.iter().any(|c| c.starts_with(&format!("{CONSENT_COOKIE}=;"))), "отметка использована");
+    let saved = e.repo.consents.lock().unwrap().clone();
+    let user = e.repo.users.lock().unwrap()[0].id;
+    assert_eq!(saved.len(), 1);
+    assert_eq!((saved[0].user_id, saved[0].version.as_str(), saved[0].lang), (user, CONSENT_VERSION, Lang::En));
+    assert_eq!(saved[0].given_at.timestamp(), given.given_at.timestamp(), "время галочки, а не входа");
+    assert!(!e.svc.needs_consent(user).await.unwrap());
+}
+
+/// Отметка не годится: её нет, она просрочена, из будущего, о старой версии, подделана — согласие спросит страница.
+#[tokio::test]
+async fn unusable_consent_mark_is_asked_again() {
+    let foreign = Config { signer: kernel::crypto::Signer::new(b"other-secret-other-secret-other-"), ..oidc_config() };
+    let old_text = PendingConsent { version: "2000-01-01".into(), ..given_ago(Duration::hours(1)) };
+    for (case, mark, by) in [
+        ("нет", None, oidc_config()),
+        ("просрочена", Some(given_ago(Duration::days(4))), oidc_config()),
+        ("из будущего", Some(given_ago(Duration::hours(-1))), oidc_config()),
+        ("старая версия", Some(old_text), oidc_config()),
+        ("подделана", Some(given_ago(Duration::hours(1))), foreign),
+    ] {
+        let e = env_with(oidc_config());
+        let r = come_back(&e, "sub-anna", mark.as_ref(), &by).await;
+        assert_eq!(r.location, "/auth/consent?next=/onboarding", "{case}");
+        assert!(e.repo.consents.lock().unwrap().is_empty(), "{case}");
+    }
+}
+
+/// Галочку в этом браузере мог поставить другой человек: пользователю, который уже был, она не засчитывается.
+#[tokio::test]
+async fn consent_mark_is_not_given_to_existing_user() {
+    let e = env_with(oidc_config());
+    signed_up(&e, "sub-me").await;
+    let r = come_back(&e, "sub-me", Some(&given_ago(Duration::minutes(5))), e.svc.config()).await;
+    assert_eq!(r.location, "/auth/consent?next=/transactions");
+    assert!(e.repo.consents.lock().unwrap().is_empty());
+}
+
+/// Первый вход без согласия: страница с галочкой, затем — туда, куда человек шёл; второй раз не спрашивает.
+#[tokio::test]
+async fn first_login_consent_page_saves_and_continues() {
+    let e = env_with(oidc_config());
+    let (me, ..) = signed_up(&e, "sub-me").await;
+    let app = oidc_app_as(&e, me);
+    let page = send(&app, "/auth/consent?next=/transactions", None, None, None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.html.contains("csrf-1") && page.html.contains(r#"href="/consent""#));
+
+    let r = send(&app, "/auth/consent", None, Some("next=/transactions"), Some(OUR)).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "без галочки");
+    assert!(e.svc.needs_consent(me).await.unwrap());
+
+    let form = format!("consent=1&version={CONSENT_VERSION}&next=/transactions");
+    for _ in 0..2 {
+        let r = send(&app, "/auth/consent", None, Some(&form), Some(OUR)).await;
+        assert_eq!((r.status, r.location.as_str()), (StatusCode::SEE_OTHER, "/transactions"));
+    }
+    assert_eq!(e.repo.consents.lock().unwrap().len(), 1, "двойное нажатие — одна запись");
+    assert_eq!(e.repo.audit.lock().unwrap().iter().filter(|a| a.action == "consent_given").count(), 1);
+    let r = send(&app, "/auth/consent?next=/transactions", None, None, None).await;
+    assert_eq!(r.location, "/transactions");
+    assert_eq!(e.svc.last_consent(me).await.unwrap().unwrap().version, CONSENT_VERSION);
+}
+
+/// Не согласен — аккаунт можно удалить с этой же страницы, подтвердив email.
+#[tokio::test]
+async fn refusing_consent_allows_account_deletion() {
+    let e = env_with(oidc_config());
+    let (me, ..) = signed_up(&e, "sub-me").await;
+    let app = oidc_app_as(&e, me);
+    let r = send(&app, "/auth/consent/delete-account", None, Some("confirm=other@demo.local"), Some(OUR)).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.html.contains("введите свой email для подтверждения"));
+    assert_eq!(e.repo.users.lock().unwrap().len(), 1);
+    let r = send(&app, "/auth/consent/delete-account", None, Some("confirm=me@demo.local"), Some(OUR)).await;
+    assert_eq!(r.location, "/data-deletion?done=1");
+    assert!(e.repo.users.lock().unwrap().is_empty());
+}
+
+/// Гость демо — не человек: данные вымышлены, аккаунт общий.
+#[tokio::test]
+async fn demo_guest_is_not_asked_for_consent() {
+    let e = env();
+    let (me, ..) = signed_up(&e, "sub-me").await;
+    assert!(e.svc.needs_consent(me).await.unwrap());
+    e.repo.users.lock().unwrap()[0].rauthy_sub = "demo:guest".into();
+    assert!(!e.svc.needs_consent(me).await.unwrap());
+}
+
+/// PostgreSQL: запись, повтор, новая версия, каскадное удаление вместе с пользователем.
+#[tokio::test]
+async fn consents_in_postgres() {
+    use crate::ports::{AccessRepository, ProjectRepository};
+    let Some(db) = kernel::testing::TestDb::migrated("consents", vec![sqlx::migrate!("./migrations")]).await else {
+        return;
+    };
+    let e = env();
+    let (me, ..) = signed_up(&e, "sub-me").await;
+    let user = e.repo.users.lock().unwrap()[0].clone();
+    let repo = crate::adapters::postgres::PostgresProjectRepository::new(db.pool.clone());
+    repo.insert_user(&user).await.unwrap();
+    let c = |version: &str, days: i64| crate::domain::Consent {
+        user_id: me,
+        version: version.into(),
+        lang: Lang::Th,
+        given_at: Utc::now() - Duration::days(days),
+    };
+    assert!(!repo.has_consent(me, "1").await.unwrap());
+    assert!(repo.insert_consent(&c("1", 10)).await.unwrap());
+    assert!(!repo.insert_consent(&c("1", 0)).await.unwrap(), "первая запись не меняется");
+    assert!(repo.has_consent(me, "1").await.unwrap() && !repo.has_consent(me, "2").await.unwrap());
+    assert!(repo.insert_consent(&c("2", 1)).await.unwrap());
+    let last = repo.last_consent(me).await.unwrap().unwrap();
+    assert_eq!((last.version.as_str(), last.lang), ("2", Lang::Th));
+    sqlx::query("DELETE FROM fb_users WHERE id = $1").bind(me).execute(&db.pool).await.unwrap();
+    assert!(repo.last_consent(me).await.unwrap().is_none());
+    db.close().await;
 }
 
 #[tokio::test]
@@ -789,7 +1034,7 @@ async fn newcomer_with_invite_in_next_skips_onboarding() {
     let cookie =
         format!("{}={}", crate::adapters::web::OIDC_COOKIE, crate::adapters::web::seal_pending(e.svc.config(), &p));
     let (_, location, _, _) = public_get(e, "/auth/callback?code=sub-anna&state=state-1", Some(cookie)).await;
-    assert_eq!(location, "/join/abc.def");
+    assert_eq!(location, "/auth/consent?next=/join/abc.def", "согласие — и сразу к приглашению");
 
     let e = env();
     let cookie = format!(
@@ -798,7 +1043,7 @@ async fn newcomer_with_invite_in_next_skips_onboarding() {
         crate::adapters::web::seal_pending(e.svc.config(), &pending())
     );
     let (_, location, _, _) = public_get(e, "/auth/callback?code=sub-anna&state=state-1", Some(cookie)).await;
-    assert_eq!(location, "/onboarding", "без приглашения — онбординг");
+    assert_eq!(location, "/auth/consent?next=/onboarding", "без приглашения — онбординг");
 }
 
 // ---------------------------------------------------------------- выход: человек остаётся в приложении

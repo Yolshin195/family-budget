@@ -1,5 +1,5 @@
 //! Исходящий адаптер: PostgreSQL (fb_users, fb_projects, fb_project_members, fb_project_invites,
-//! fb_sessions, fb_api_tokens, fb_audit_log). Только параметризованные запросы.
+//! fb_sessions, fb_api_tokens, fb_consents, fb_audit_log). Только параметризованные запросы.
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -9,7 +9,7 @@ use kernel::i18n::Lang;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::domain::{ApiToken, AuditEvent, Invite, Member, Project, ProjectKind, SessionRecord, User};
+use crate::domain::{ApiToken, AuditEvent, Consent, Invite, Member, Project, ProjectKind, SessionRecord, User};
 use crate::ports::{AccessRepository, ProjectRepository};
 
 pub struct PostgresProjectRepository {
@@ -689,6 +689,44 @@ impl AccessRepository for PostgresProjectRepository {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    async fn insert_consent(&self, c: &Consent) -> AppResult<bool> {
+        let r = sqlx::query(
+            "INSERT INTO fb_consents (user_id, version, lang, given_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+        )
+        .bind(c.user_id)
+        .bind(&c.version)
+        .bind(c.lang.upper())
+        .bind(c.given_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(r.rows_affected() > 0)
+    }
+
+    async fn has_consent(&self, user_id: Uuid, version: &str) -> AppResult<bool> {
+        let (yes,): (bool,) =
+            sqlx::query_as("SELECT EXISTS (SELECT 1 FROM fb_consents WHERE user_id = $1 AND version = $2)")
+                .bind(user_id)
+                .bind(version)
+                .fetch_one(&self.pool)
+                .await?;
+        Ok(yes)
+    }
+
+    async fn last_consent(&self, user_id: Uuid) -> AppResult<Option<Consent>> {
+        let r: Option<(String, String, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT version, lang, given_at FROM fb_consents WHERE user_id = $1 ORDER BY given_at DESC LIMIT 1",
+        )
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(r.map(|(version, lang, given_at)| Consent {
+            user_id,
+            version,
+            lang: Lang::parse(&lang).unwrap_or_default(),
+            given_at,
+        }))
     }
 
     async fn audit(&self, e: &AuditEvent) -> AppResult<()> {

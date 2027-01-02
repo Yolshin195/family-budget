@@ -639,6 +639,9 @@ struct FakeAuthenticator;
 
 #[async_trait]
 impl Authenticator for FakeAuthenticator {
+    async fn needs_consent(&self, _user_id: Uuid) -> AppResult<bool> {
+        Ok(false)
+    }
     async fn authenticate(&self, credential: &Credential) -> AppResult<Option<Identity>> {
         let Credential::ApiToken(raw) = credential else { return Ok(None) };
         let parts: Vec<&str> = raw.trim_start_matches("fbt_").split('_').collect();

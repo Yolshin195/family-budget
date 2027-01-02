@@ -365,6 +365,11 @@ pub fn dict(key: &str) -> Option<Tr> {
         "err.duplicate" => {
             ("запись с таким ключом уже существует", "a record with this key already exists", "มีรายการที่ใช้คีย์นี้อยู่แล้ว")
         }
+        "err.consent" => (
+            "нужно согласие на обработку персональных данных: откройте приложение в браузере",
+            "consent to personal data processing is required: open the app in a browser",
+            "ต้องให้ความยินยอมในการประมวลผลข้อมูลส่วนบุคคลก่อน: เปิดแอปในเบราว์เซอร์",
+        ),
         "err.internal" => ("внутренняя ошибка сервера", "internal server error", "เซิร์ฟเวอร์ขัดข้อง"),
         "err.unavailable" => (
             "сервис временно недоступен, попробуйте позже",

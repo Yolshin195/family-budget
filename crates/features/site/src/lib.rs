@@ -1,9 +1,10 @@
-//! Фича «Сайт» (`site`): лендинг для гостя (`/`), правовые страницы (`/privacy`, `/terms`,
-//! `/data-deletion`), `sitemap.xml`, `robots.txt`, манифест PWA. Своих таблиц нет.
+//! Фича «Сайт» (`site`): лендинг для гостя (`/`), правовые страницы (`/privacy`, `/consent`,
+//! `/terms`, `/data-deletion`), `sitemap.xml`, `robots.txt`, манифест PWA. Своих таблиц нет.
 //! Сгенерирована как blank, дальше — вручную (без feature.json: upgrade её не трогает).
 //! Конверсия «визит → регистрация → первый расход» считается на сервере без персональных данных.
 
 mod adapters;
+mod documents;
 mod domain;
 mod i18n;
 mod ports;

@@ -19,7 +19,7 @@ impl Funnel {
 }
 
 /// Публичные страницы — для sitemap и hreflang.
-pub const PUBLIC_PATHS: [&str; 4] = ["/", "/privacy", "/terms", "/data-deletion"];
+pub const PUBLIC_PATHS: [&str; 5] = ["/", "/privacy", "/consent", "/terms", "/data-deletion"];
 
 /// Страницы приложения закрыты от индексации.
 pub const PRIVATE_PREFIXES: [&str; 15] = [
@@ -75,7 +75,7 @@ pub fn sitemap(base: &str, lastmod: NaiveDate) -> String {
 /// robots.txt: лендинг и правовые страницы открыты, приложение закрыто.
 pub fn robots(base: &str) -> String {
     let mut out = String::from(
-        "User-agent: *\nAllow: /$\nAllow: /privacy\nAllow: /terms\nAllow: /data-deletion\nAllow: /static/\n",
+        "User-agent: *\nAllow: /$\nAllow: /privacy\nAllow: /consent\nAllow: /terms\nAllow: /data-deletion\nAllow: /static/\n",
     );
     for p in PRIVATE_PREFIXES {
         out.push_str(&format!("Disallow: {p}\n"));

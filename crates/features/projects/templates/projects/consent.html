@@ -1,0 +1,57 @@
+{% extends "public.html" %}
+{% block title %}{{ self.t("consent_title") }}{% endblock %}
+{% block body %}
+<main class="auth-wrap">
+  <div class="auth-card">
+    <div class="auth-top">
+      <a href="/" class="logo" aria-label="{{ self.t("app.title") }}">
+        <span class="logo-mark"><svg class="icon" aria-hidden="true"><use href="{{ self.icon("wallet") }}"></use></svg></span>
+        <span class="logo-text">{{ self.t("app.title") }}</span>
+      </a>
+      <div class="lang-switch" role="group" aria-label="{{ self.t("nav.language") }}">
+        {% for l in langs %}<a href="/lang/{{ l.code() }}?back={{ self.back() }}" class="lang-link" lang="{{ l.code() }}"{% if *l == lang %} aria-current="true"{% endif %}>{{ l.upper() }}</a>{% endfor %}
+      </div>
+    </div>
+
+    <h1 class="auth-title">{{ self.t("consent_title") }}</h1>
+    <p class="text-muted mb-6">{% if user.is_some() %}{{ self.t("consent_hint_user") }}{% else %}{{ self.t("consent_hint_register") }}{% endif %}</p>
+    {# До регистрации сессии и токена _csrf нет: POST /auth/register защищён проверкой Origin. name="register" — исключение для ZAP (ci.yml). #}
+    <form method="post" action="{{ self.action() }}" name="{% if user.is_some() %}consent{% else %}register{% endif %}" class="space-y-4">
+      {% if let Some(u) = user %}<input type="hidden" name="_csrf" value="{{ u.csrf }}">{% endif %}
+      <input type="hidden" name="next" value="{{ next }}">
+      <input type="hidden" name="version" value="{{ version }}">
+      {# Галочка всегда пустая: согласие даёт сам человек. Условия использования сюда не добавлять — согласие отдельное. #}
+      <div class="field">
+        <label class="checkbox !items-start" for="consent">
+          <input class="mt-0.5 shrink-0" type="checkbox" id="consent" name="consent" value="1" required autocomplete="off"{% if missing %} aria-invalid="true" aria-describedby="consent-err"{% endif %}>
+          <span>{{ self.t("consent_i_give") }} <a class="link" href="/consent" target="_blank">{{ self.t("consent_link") }}</a></span>
+        </label>
+        {% if missing %}<p class="field-error" id="consent-err" role="alert">{{ self.t("consent_missing") }}</p>{% endif %}
+      </div>
+      <button class="btn-primary w-full justify-center">{{ self.t("consent_continue") }}</button>
+    </form>
+    <p class="hint mt-4">{{ self.t("consent_policy_hint") }} <a class="link" href="/privacy" target="_blank">{{ self.t("privacy_policy") }}</a></p>
+
+    {% if let Some(u) = user %}
+    <section class="mt-6 pt-6 border-t border-line" aria-labelledby="refuse">
+      <h2 class="text-base font-semibold" id="refuse">{{ self.t("consent_refuse") }}</h2>
+      <p class="hint mb-3">{{ self.t("consent_refuse_hint") }}</p>
+      <a class="btn-secondary" href="/auth/logout">{{ self.t("nav.logout") }}</a>
+      <details class="mt-3"{% if u.error.is_some() %} open{% endif %}>
+        <summary class="link cursor-pointer">{{ self.t("delete_account") }}</summary>
+        <p class="hint my-3">{{ self.t("delete_account_hint") }}</p>
+        {% if let Some(e) = u.error %}<div class="alert alert-error mb-3" role="alert"><svg class="icon" aria-hidden="true"><use href="{{ self.icon("circle-alert") }}"></use></svg><span>{{ e }}</span></div>{% endif %}
+        <form method="post" action="/auth/consent/delete-account" class="space-y-3">
+          <input type="hidden" name="_csrf" value="{{ u.csrf }}"><input type="hidden" name="next" value="{{ next }}">
+          <div class="field"><label class="label" for="confirm">{{ self.t("email") }}</label>
+            <input class="input" id="confirm" name="confirm" type="email" required autocomplete="off" placeholder="{{ u.email }}"></div>
+          <button class="btn-danger">{{ self.t("delete_account_btn") }}</button>
+        </form>
+      </details>
+    </section>
+    {% else %}
+    <p class="have-account">{{ self.t("have_account") }} <a class="link-button" href="/auth/login?next={{ next }}">{{ self.t("login_rauthy") }}</a></p>
+    {% endif %}
+  </div>
+</main>
+{% endblock %}

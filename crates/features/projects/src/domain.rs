@@ -289,6 +289,34 @@ pub fn safe_next(next: &str) -> String {
     if ok && !next.starts_with("/auth/") { next.to_string() } else { "/budget".to_string() }
 }
 
+// ---------------------------------------------------------------- согласие на обработку персональных данных
+
+/// Сколько живёт отметка о согласии, поставленная до регистрации: как ссылка из письма Rauthy — 3 дня.
+pub const PENDING_CONSENT_TTL: Duration = Duration::days(3);
+
+/// Согласие (152-ФЗ, ст. 9): кто, когда и с какой версией текста на каком языке согласился.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Consent {
+    pub user_id: Uuid,
+    pub version: String,
+    pub lang: Lang,
+    pub given_at: DateTime<Utc>,
+}
+
+/// Отметка о согласии до регистрации: пользователя ещё нет, она ждёт первого входа в подписанной cookie.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingConsent {
+    pub version: String,
+    pub lang: Lang,
+    pub given_at: DateTime<Utc>,
+}
+
+impl PendingConsent {
+    pub fn valid(&self, version: &str, now: DateTime<Utc>) -> bool {
+        self.version == version && self.given_at <= now && now - self.given_at < PENDING_CONSENT_TTL
+    }
+}
+
 // ---------------------------------------------------------------- сессии
 
 /// Неактивность, после которой сессия закрывается.
@@ -427,6 +455,8 @@ pub mod action {
     pub const TOKEN_CREATED: &str = "api_token_created";
     pub const TOKEN_REVOKED: &str = "api_token_revoked";
     pub const ACCOUNT_DELETED: &str = "account_deleted";
+    /// Согласие на обработку персональных данных.
+    pub const CONSENT_GIVEN: &str = "consent_given";
 }
 
 /// Хранить журнал — год.
