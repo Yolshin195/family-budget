@@ -12,7 +12,7 @@ By ticking "I give my consent to the processing of personal data" I freely, of m
 
 ## Who receives my consent
 
-The operator, the owner of Family budget: <mark>[TO FILL IN: full name]</mark>, address: <mark>[TO FILL IN: address]</mark>, email: <mark>[TO FILL IN: contact email]</mark>.
+The operator, the owner of Family budget: <mark data-var="LEGAL_OPERATOR_NAME">[TO FILL IN: full name]</mark>, address: <mark data-var="LEGAL_OPERATOR_ADDRESS">[TO FILL IN: address]</mark>, email: <mark data-var="CONTACT_EMAIL">[TO FILL IN: contact email]</mark>.
 
 ## What for
 
@@ -36,8 +36,8 @@ Collect, record, organise, accumulate, store, update, retrieve, use, provide to 
 
 ## Who processes it on the operator's behalf
 
-- the hosting provider that runs the app and the database: <mark>[TO FILL IN: hosting provider, address, server country]</mark>;
-- the email service that delivers registration and password emails: <mark>[TO FILL IN: email service, address, country]</mark>.
+- the hosting provider that runs the app and the database: <mark data-var="LEGAL_HOSTING">[TO FILL IN: hosting provider, address]</mark>, server: <mark data-var="LEGAL_SERVER_LOCATION">[TO FILL IN: country and city of the server]</mark>;
+- the email service that delivers registration and password emails: <mark data-var="LEGAL_EMAIL_SERVICE">[TO FILL IN: email service, address, country]</mark>.
 
 ## What this consent doesn't allow
 

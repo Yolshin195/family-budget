@@ -369,6 +369,14 @@ SEED_DEMO=0
 # Кнопка «Посмотреть демо» на лендинге (гость — только просмотр демо-семьи). 0 — убрать.
 GUEST_DEMO=1
 CONTACT_EMAIL=${ADMIN_EMAIL}
+# Сведения для /consent и /privacy (шаг 12.1): со значением с пробелами — в двойных кавычках.
+LEGAL_OPERATOR_NAME=
+LEGAL_OPERATOR_ADDRESS=
+LEGAL_HOSTING=
+LEGAL_SERVER_LOCATION=
+LEGAL_EMAIL_SERVICE=
+LEGAL_BACKUP_LOCATION=
+LEGAL_MAIL_RETENTION=
 # Приложение за Caddy: IP клиента — из X-Forwarded-For.
 TRUST_PROXY=1
 RATE_LIMIT_PER_MIN=600
@@ -742,6 +750,21 @@ docker inspect -f '{{.Name}} {{.HostConfig.LogConfig.Type}} {{.HostConfig.LogCon
 
 Перезагрузка: `sudo reboot`, через минуту `docker compose ps` и `curl https://budget.example.com/health`. Docker и Caddy
 стартуют сами, контейнеры поднимаются по `restart: unless-stopped`.
+
+### 12.1. Согласие и политика конфиденциальности
+
+ФИО, адрес, хостинг и почтовый сервис на страницах `/consent` и `/privacy` берутся из `.env`; в git их нет. Пока значение
+не задано, на странице видно «[ЗАПОЛНИТЬ: …]». Заполните до первых пользователей:
+
+```bash
+nano .env                                    # LEGAL_* и CONTACT_EMAIL: что где — .env.example
+docker compose up -d app
+scripts/deploy-vds.sh check                  # «согласие и политика заполнены»
+```
+
+Значение с пробелами — в двойных кавычках. Для английской и тайской страниц можно задать своё: `LEGAL_OPERATOR_NAME_EN`,
+`LEGAL_OPERATOR_NAME_TH`; иначе показывается основное. На уже развёрнутом сервере строк `LEGAL_*` в `.env` ещё нет —
+добавьте их. Меняются потом оператор, хостинг или почтовый сервис — нужна новая версия согласия (site/README.md).
 
 ## 13. Резервные копии
 

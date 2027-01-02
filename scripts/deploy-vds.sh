@@ -336,6 +336,14 @@ SEED_DEMO=0
 # Кнопка «Посмотреть демо» на лендинге (гость — только просмотр демо-семьи). 0 — убрать.
 GUEST_DEMO=${GUEST_DEMO}
 CONTACT_EMAIL=${ADMIN_EMAIL}
+# Сведения для /consent и /privacy (шаг 12.1): со значением с пробелами — в двойных кавычках.
+LEGAL_OPERATOR_NAME=
+LEGAL_OPERATOR_ADDRESS=
+LEGAL_HOSTING=
+LEGAL_SERVER_LOCATION=
+LEGAL_EMAIL_SERVICE=
+LEGAL_BACKUP_LOCATION=
+LEGAL_MAIL_RETENTION=
 # Приложение за Caddy: IP клиента — из X-Forwarded-For.
 TRUST_PROXY=1
 RATE_LIMIT_PER_MIN=600
@@ -873,6 +881,15 @@ ports_local() {
   ! ss -Htln | awk '{ print $4 }' | grep -E ':(8080|8443|5432)$' | grep -vE '^(127\.0\.0\.1|\[::1\]):' >/dev/null
 }
 
+# Имена незаполненных переменных правовых страниц (шаг 12.1).
+legal_missing() {
+  local name
+  for name in LEGAL_OPERATOR_NAME LEGAL_OPERATOR_ADDRESS CONTACT_EMAIL LEGAL_HOSTING LEGAL_SERVER_LOCATION \
+              LEGAL_EMAIL_SERVICE LEGAL_BACKUP_LOCATION LEGAL_MAIL_RETENTION; do
+    [ -n "$(env_get "$name")" ] || printf '%s ' "$name"
+  done
+}
+
 cmd_check() {
   app_context
   local base; base=$(env_get APP_BASE_URL)
@@ -884,6 +901,7 @@ cmd_check() {
   check_item "Client URI клиента family-budget = $base (регистрация, шаг 8.2)" client_uri_ok
   check_item "со страниц Rauthy есть возврат в приложение, регистрация идёт через согласие (Caddyfile, шаг 9)" caddy_exits_ok
   check_item "HTTPS с заголовком Strict-Transport-Security" has_hsts "$base/"
+  check_item "согласие и политика заполнены (шаг 12.1) $(legal_missing)" test -z "$(legal_missing)"
   check_item "порты 8080, 8443, 5432 — только на 127.0.0.1" ports_local
   check_item "логи контейнеров с ротацией (шаг 4.2)" logs_limited
   check_item "резервные копии настроены (BACKUP_AGE_RECIPIENT)" test -n "$(env_get BACKUP_AGE_RECIPIENT)"

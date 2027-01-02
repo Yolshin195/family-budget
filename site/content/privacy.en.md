@@ -11,7 +11,7 @@ This policy follows Russian Federal Law No. 152-FZ of 27 July 2006 "On Personal 
 
 ## Who is responsible for the data
 
-The personal data operator is the owner of Family budget: <mark>[TO FILL IN: full name]</mark>, address: <mark>[TO FILL IN: address]</mark>, email: <mark>[TO FILL IN: contact email]</mark>.
+The personal data operator is the owner of Family budget: <mark data-var="LEGAL_OPERATOR_NAME">[TO FILL IN: full name]</mark>, address: <mark data-var="LEGAL_OPERATOR_ADDRESS">[TO FILL IN: address]</mark>, email: <mark data-var="CONTACT_EMAIL">[TO FILL IN: contact email]</mark>.
 
 ## What data, why and for how long
 
@@ -78,7 +78,7 @@ We store only what the purposes below require. If you delete your account earlie
 - **Data:** your email, name and what you write to us.
 - **Whose:** people who write to us.
 - **Grounds:** the duty to answer a request about data (Art. 6(1)(2)) or your consent expressed in the message.
-- **Kept:** <mark>[TO FILL IN: how long correspondence is kept]</mark>.
+- **Kept:** <mark data-var="LEGAL_MAIL_RETENTION">[TO FILL IN: how long correspondence is kept]</mark>.
 
 We don't collect special categories of data — health, religion, political views — or biometrics. Please don't mention them in transaction descriptions.
 
@@ -95,15 +95,15 @@ Only essential ones. There is no advertising, analytics or third-party counters;
 
 We don't sell data or pass it to ad networks. The data is received by:
 
-- **The hosting provider** — stores the app, the database and the sign-in server on our behalf: <mark>[TO FILL IN: hosting provider, address]</mark>.
-- **The email service** — delivers registration and password emails on our behalf; receives your email, name and the message text: <mark>[TO FILL IN: email service, address, country]</mark>.
+- **The hosting provider** — stores the app, the database and the sign-in server on our behalf: <mark data-var="LEGAL_HOSTING">[TO FILL IN: hosting provider, address]</mark>.
+- **The email service** — delivers registration and password emails on our behalf; receives your email, name and the message text: <mark data-var="LEGAL_EMAIL_SERVICE">[TO FILL IN: email service, address, country]</mark>.
 - **Members of your shared projects** — see the project's data, your name, email and role.
 - **The Claude and ChatGPT assistants** — only if you connect them yourself; see below.
 - **Public authorities** — only if the law requires it.
 
 ## Where data is stored and transfer abroad
 
-The database is located here: <mark>[TO FILL IN: country and city of the server]</mark>. Backups outside the server: <mark>[TO FILL IN: where copies are kept, country]</mark>.
+The database is located here: <mark data-var="LEGAL_SERVER_LOCATION">[TO FILL IN: country and city of the server]</mark>. Backups outside the server: <mark data-var="LEGAL_BACKUP_LOCATION">[TO FILL IN: where copies are kept, country]</mark>.
 
 Claude is a service of Anthropic and ChatGPT of OpenAI; both are in the USA. The USA isn't on the list of countries that Roskomnadzor considers to provide adequate protection of personal data. Until an assistant is connected, it receives nothing.
 

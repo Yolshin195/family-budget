@@ -38,6 +38,10 @@ pub fn api(_ctx: &AppContext, deps: Deps) -> Arc<Service> {
 
 /// Только публичные страницы: REST и страниц под авторизацией у фичи нет.
 pub fn feature(ctx: &AppContext, api: Arc<Service>) -> Feature {
+    let missing = documents::missing(&ctx.config.legal);
+    if ctx.config.is_prod() && !missing.is_empty() {
+        eprintln!("Внимание: на страницах /consent и /privacy не заполнено: {} (.env.example)", missing.join(", "));
+    }
     Feature {
         name: NAME,
         mount: MOUNT,

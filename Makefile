@@ -99,6 +99,7 @@ site-check: ## Сайт: всё на трёх языках, ссылки и ст
 site: site-check ## Сайт: проверка, ассеты (CSS, иконки, шрифты) и сборка в site/public
 	$(NODE) sh -c "npm ci --silent && npm run site:assets"
 	$(ZOLA) build
+	$(PYTHON) scripts/fill_legal.py
 
 site-serve: site-check ## Сайт с автообновлением: http://localhost:1111
 	$(NODE) sh -c "npm ci --silent && npm run site:assets"

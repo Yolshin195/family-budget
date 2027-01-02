@@ -19,6 +19,8 @@
 - `/privacy` и `/consent` — из `site/content/{privacy,consent}*.md`: `src/documents.rs` встраивает Markdown при сборке,
   второй копии текста нет. Тест `consent_text_matches_its_version` держит контрольную сумму согласия: текст меняется
   только вместе с версией (порядок — site/README.md).
+- ФИО, адрес, хостинг и другие сведения владельца — только в переменных `LEGAL_*` и `CONTACT_EMAIL` (.env.example): в git их
+  нет. Не заданы — на странице «[ЗАПОЛНИТЬ: …]», в журнале при старте — предупреждение.
 - `/privacy`, `/terms`, `/data-deletion` — обязательны для Facebook; `/data-deletion?done=1` — после удаления аккаунта.
 - SEO: title, description, Open Graph, hreflang + x-default, canonical, `sitemap.xml`, `robots.txt`
   (страницы приложения закрыты: `Disallow` + заголовок `X-Robots-Tag: noindex`), `manifest.webmanifest`.

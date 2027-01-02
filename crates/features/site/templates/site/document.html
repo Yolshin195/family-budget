@@ -22,7 +22,7 @@
 <main id="main" class="site-wrap site-narrow legal">
   <h1 class="site-h1">{{ doc.title }}</h1>
   <p class="lead">{{ doc.description }}</p>
-  {# HTML собран из нашего Markdown при сборке (documents.rs), пользовательских данных в нём нет. #}
+  {# HTML собран из нашего Markdown при сборке (documents.rs), пользовательских данных в нём нет; значения из окружения экранированы. #}
   <div class="legal-body">{{ doc.html|safe }}</div>
   <section class="mt-6"><h2>{{ self.t("footer.contacts") }}</h2><p>{{ self.t("contacts.text") }} <a class="link" href="mailto:{{ p.contact }}">{{ p.contact }}</a></p></section>
   <p class="text-sm text-subtle mt-8">{{ self.t("updated") }}: {{ doc.updated.format("%d.%m.%Y") }}</p>

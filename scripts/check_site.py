@@ -10,7 +10,7 @@
 - строки интерфейса (config.toml [translations]) — одни и те же ключи на трёх языках, без пустых;
 - в шаблонах нет текста на русском или тайском: всё, что видит читатель, — через trans();
 - отзывы (data/reviews.toml) — с текстом на трёх языках;
-- о незаполненных местах правовых страниц («[ЗАПОЛНИТЬ: …]») напоминает, но ошибкой не считает;
+- места для сведений о владельце (<mark data-var="…">) — одни и те же переменные на трёх языках;
 - нигде не обещаем «бесплатно», пока не решён вопрос монетизации (ТЗ, раздел 11).
 
 Запуск: python3 scripts/check_site.py (из корня репозитория). Нужен Python 3.11+ (tomllib).
@@ -107,6 +107,7 @@ def body_stats(body: str) -> dict:
     return {
         "заголовков": len(re.findall(r"^#{1,6} ", code_free, re.M)),
         "картинок": len(re.findall(r"!\[[^\]]*\]\(", code_free)),
+        "переменных": sorted(re.findall(r'<mark data-var="([A-Z_]+)">', code_free)),
         "абзацев": len([p for p in re.split(r"\n\s*\n", code_free.strip()) if p.strip()]),
     }
 
@@ -243,14 +244,6 @@ def check_reviews() -> None:
                 err(path, f"{where}: нет текста text.{lang}")
 
 
-def remind_blanks() -> None:
-    """Незаполненные места правовых страниц: не ошибка (их знает только владелец), но выкладывать с ними нельзя."""
-    found = [(p.relative_to(SITE.parent), n) for p in sorted(CONTENT.glob("*.md"))
-             if (n := p.read_text(encoding="utf-8").count("<mark>["))]
-    if found:
-        print("Внимание: есть незаполненные места «[ЗАПОЛНИТЬ: …]»: " + ", ".join(f"{p} — {n}" for p, n in found))
-
-
 def main() -> int:
     topics = check_content()
     check_translations(topics)
@@ -263,7 +256,6 @@ def main() -> int:
             print(f"  {e}", file=sys.stderr)
         return 1
     print("Сайт: три языка, структура и ссылки — в порядке.")
-    remind_blanks()
     return 0
 
 

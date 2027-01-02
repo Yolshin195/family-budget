@@ -232,7 +232,7 @@ impl DocumentPage {
 
 fn document(st: &SiteState, headers: &HeaderMap, q: &LangQuery, kind: Kind, path: &'static str) -> PageResult {
     let (lang, explicit) = page_lang(q, headers);
-    let page = DocumentPage { lang, p: Public::new(&st.config, lang, path), doc: kind.load(lang) };
+    let page = DocumentPage { lang, p: Public::new(&st.config, lang, path), doc: kind.load(lang, &st.config.legal) };
     with_lang_cookie(&st.config, lang, explicit, render(&page))
 }
 

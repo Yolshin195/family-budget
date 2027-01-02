@@ -14,6 +14,7 @@ on:
       - 'site/**'
       - 'scripts/build-site.mjs'
       - 'scripts/check_site.py'
+      - 'scripts/fill_legal.py'
       - 'styles/app.css'
       - 'tailwind.config.cjs'
       - 'crates/app/static/**'
@@ -26,6 +27,7 @@ on:
       - 'site/**'
       - 'scripts/build-site.mjs'
       - 'scripts/check_site.py'
+      - 'scripts/fill_legal.py'
       - 'styles/app.css'
       - 'tailwind.config.cjs'
       - 'crates/app/static/**'
@@ -89,6 +91,12 @@ jobs:
         env:
           BASE_URL: ${{ steps.pages.outputs.base_url }}
         run: zola build ${BASE_URL:+--base-url "$BASE_URL"}
+
+      # ФИО, адрес, хостинг — из переменных репозитория (Settings → Secrets and variables → Actions → Variables).
+      - name: Legal pages
+        env:
+          LEGAL_VARS_JSON: ${{ toJSON(vars) }}
+        run: python3 scripts/fill_legal.py
 
       - name: Internal links
         working-directory: site

@@ -122,6 +122,28 @@ services:
       # Swagger UI (/docs). Не задан — по APP_ENV: в dev включён, в prod выключен (SWAGGER=1 там запрещён).
       SWAGGER:
       CONTACT_EMAIL: ${CONTACT_EMAIL:-}
+      # Сведения для согласия и политики конфиденциальности (.env.example); _EN и _TH — для переводов.
+      LEGAL_OPERATOR_NAME:
+      LEGAL_OPERATOR_NAME_EN:
+      LEGAL_OPERATOR_NAME_TH:
+      LEGAL_OPERATOR_ADDRESS:
+      LEGAL_OPERATOR_ADDRESS_EN:
+      LEGAL_OPERATOR_ADDRESS_TH:
+      LEGAL_HOSTING:
+      LEGAL_HOSTING_EN:
+      LEGAL_HOSTING_TH:
+      LEGAL_SERVER_LOCATION:
+      LEGAL_SERVER_LOCATION_EN:
+      LEGAL_SERVER_LOCATION_TH:
+      LEGAL_EMAIL_SERVICE:
+      LEGAL_EMAIL_SERVICE_EN:
+      LEGAL_EMAIL_SERVICE_TH:
+      LEGAL_BACKUP_LOCATION:
+      LEGAL_BACKUP_LOCATION_EN:
+      LEGAL_BACKUP_LOCATION_TH:
+      LEGAL_MAIL_RETENTION:
+      LEGAL_MAIL_RETENTION_EN:
+      LEGAL_MAIL_RETENTION_TH:
       TRUST_PROXY: ${TRUST_PROXY:-0}
       # Лимиты запросов в минуту: на сессию / API-токен и на IP для публичных страниц.
       RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-600}

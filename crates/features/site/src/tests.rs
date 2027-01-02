@@ -8,7 +8,7 @@ use kernel::auth::CONSENT_VERSION;
 use kernel::error::AppResult;
 use kernel::i18n::Lang;
 
-use crate::documents::{Kind, field};
+use crate::documents::{Kind, VARS, field, missing};
 use crate::ports::{Deps, FunnelSource};
 use crate::service::SiteService;
 
@@ -89,7 +89,7 @@ fn landing_texts_are_complete_and_promise_nothing_free() {
 fn documents_render_in_every_language() {
     for kind in [Kind::Privacy, Kind::Consent] {
         for lang in Lang::ALL {
-            let d = kind.load(lang);
+            let d = kind.load(lang, &Default::default());
             assert!(!d.title.is_empty() && !d.description.is_empty(), "{kind:?} {lang:?}");
             assert!(d.updated >= NaiveDate::from_ymd_opt(2027, 1, 2).unwrap(), "{kind:?} {lang:?}: дата");
             assert!(d.html.matches("<h2>").count() >= 8, "{kind:?} {lang:?}: разделы");
@@ -102,18 +102,22 @@ fn documents_render_in_every_language() {
 
 /// Сохранённая у пользователя версия указывает на точный текст. Текст согласия изменился — новая версия: дата в
 /// `extra.version`, в последнем разделе на трёх языках и в `kernel::auth::CONSENT_VERSION`; приложение спросит
-/// согласие у всех заново. Опечатка или заполненное место до первой выкладки — только новая сумма здесь.
+/// согласие у всех заново. Опечатка до первой выкладки — только новая сумма здесь.
+/// Сведения о владельце и подрядчиках в текст не входят (переменные окружения) и сумму не меняют.
 #[test]
 fn consent_text_matches_its_version() {
     const SHA256: [&str; 3] = [
-        "25b1158e6fdb4dee064fa9f7a0ba28cf1d0a1957cb5eafcc3c33c0cfbf660326",
-        "ad25977338c734c77ef4f8b97baf9d82abef6f4321a667a6c25a8b95fb7d0593",
-        "ebb2c7b1d6b281ac89cba753c84b3fcf88d5ada479b395cc336a2b3d29a45f35",
+        "616bb13b708b4bedb779eecdc1826cc9247816185b34b309c3491e868b96fb8d",
+        "b93c9a4f146caac692932386699a18601af52a77aecede696a0cfe2ce7d7e5a4",
+        "13f94b50d4cf6ae4692e84c4357aa6882c0bb79cdd84e584ec79365846a287d3",
     ];
     for (lang, sha) in Lang::ALL.into_iter().zip(SHA256) {
         let source = Kind::Consent.source(lang);
         assert_eq!(field(source, "version"), Some(CONSENT_VERSION), "{lang:?}: extra.version");
-        assert!(Kind::Consent.load(lang).html.contains(CONSENT_VERSION), "{lang:?}: версия в тексте");
+        assert!(
+            Kind::Consent.load(lang, &Default::default()).html.contains(CONSENT_VERSION),
+            "{lang:?}: версия в тексте"
+        );
         assert_eq!(kernel::crypto::sha256_hex(source), sha, "{lang:?}: текст согласия изменился");
     }
 }
@@ -136,6 +140,52 @@ async fn consent_and_privacy_pages_are_public() {
         assert_eq!(resp.status(), axum::http::StatusCode::OK, "{uri}");
         let html = String::from_utf8(to_bytes(resp.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
         assert!(html.contains(text) && html.contains("/consent?lang="), "{uri}");
-        assert!(html.contains("<mark>") || !html.contains("&lt;mark"), "{uri}: HTML экранирован");
+        assert!(html.contains("<mark data-var=") && !html.contains("&lt;mark"), "{uri}: HTML экранирован");
     }
+}
+
+/// Имена переменных, на которые ссылается текст.
+fn vars_in(kind: Kind, lang: Lang) -> std::collections::BTreeSet<&'static str> {
+    kind.source(lang).split("data-var=\"").skip(1).filter_map(|s| s.split('"').next()).collect()
+}
+
+/// Места в текстах: одни и те же на трёх языках, все известны приложению и доходят до контейнера (compose.yaml).
+#[test]
+fn legal_variables_are_wired() {
+    let compose = include_str!("../../../../compose.yaml");
+    let mut used = std::collections::BTreeSet::new();
+    for kind in [Kind::Privacy, Kind::Consent] {
+        for lang in Lang::ALL {
+            assert_eq!(vars_in(kind, lang), vars_in(kind, Lang::Ru), "{kind:?} {lang:?}");
+            used.extend(vars_in(kind, lang));
+        }
+    }
+    assert_eq!(used, VARS.into_iter().collect());
+    for name in VARS.into_iter().filter(|n| n.starts_with("LEGAL_")) {
+        for suffix in ["", "_EN", "_TH"] {
+            assert!(compose.contains(&format!("\n      {name}{suffix}:\n")), "compose.yaml: {name}{suffix}");
+        }
+    }
+}
+
+/// Значения — из переменных: перевод важнее основного, HTML экранирован; без значения место остаётся.
+#[test]
+fn legal_values_come_from_variables() {
+    let mut vars: std::collections::BTreeMap<String, String> =
+        VARS.into_iter().map(|n| (n.to_string(), format!("<b>{n}</b> & Co"))).collect();
+    vars.insert("LEGAL_HOSTING_EN".into(), "Example Hosting".into());
+    assert!(missing(&vars).is_empty());
+    for kind in [Kind::Privacy, Kind::Consent] {
+        for lang in Lang::ALL {
+            let html = kind.load(lang, &vars).html;
+            assert!(!html.contains("<mark") && !html.contains("<b>"), "{kind:?} {lang:?}");
+            assert!(html.contains("&lt;b&gt;LEGAL_OPERATOR_NAME&lt;/b&gt; &amp; Co"), "{kind:?} {lang:?}");
+            assert_eq!(html.contains("Example Hosting"), lang == Lang::En, "{kind:?} {lang:?}");
+        }
+    }
+    vars.remove("LEGAL_HOSTING");
+    assert_eq!(missing(&vars), ["LEGAL_HOSTING"]);
+    let html = Kind::Privacy.load(Lang::Ru, &vars).html;
+    assert_eq!(html.matches("<mark").count(), 1);
+    assert!(html.contains("[ЗАПОЛНИТЬ: название хостинга, адрес]"));
 }
