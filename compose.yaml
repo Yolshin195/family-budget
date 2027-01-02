@@ -80,6 +80,8 @@ services:
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_TLS_MODE: ${SMTP_TLS_MODE:-tls}
       SMTP_FROM: ${SMTP_FROM:-Семейный бюджет <no-reply@localhost>}
+      # Название в теме и тексте писем вместо «Rauthy IAM».
+      EMAIL_SUB_PREFIX: Семейный бюджет
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       # Языки страниц Rauthy: тайского в Rauthy нет (проверено на 0.38) (см. deploy/rauthy/README.md).
