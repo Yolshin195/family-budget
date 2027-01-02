@@ -33,6 +33,10 @@ type Svc = State<Arc<ProjectService>>;
 const YEAR: i64 = 365 * 24 * 3600;
 const SESSION_AGE: i64 = 30 * 24 * 3600;
 pub(crate) const OIDC_COOKIE: &str = "fb_oidc";
+/// Выход из Rauthy не подтверждён: следующий вход — с вопросом пароля.
+pub(crate) const RELOGIN_COOKIE: &str = "fb_relogin";
+/// Дольше живёт только сама сессия приложения: сессия Rauthy — до 10 часов.
+const RELOGIN_SECS: i64 = 24 * 3600;
 /// Приглашение, открытое до входа: после входа или регистрации в Rauthy человек вернётся к нему.
 const JOIN_COOKIE: &str = "fb_join";
 const JOIN_AGE: i64 = 24 * 3600;
@@ -195,7 +199,8 @@ async fn login(State(svc): Svc, headers: HeaderMap, Query(q): Query<NextQuery>) 
     if !svc.oidc_enabled() {
         return render(&AuthPage { next: crate::domain::safe_next(&q.next), ..AuthPage::new(&svc, lang) });
     }
-    let (url, pending) = svc.begin_login(&q.next, lang).await?;
+    let force = cookie(&headers, RELOGIN_COOKIE).is_some();
+    let (url, pending) = svc.begin_login(&q.next, lang, force).await?;
     let c = set_cookie_at(
         svc.config(),
         OIDC_COOKIE,
@@ -303,6 +308,7 @@ async fn callback(
                 AppendHeaders([
                     session_cookie(cfg, &r.raw_session, SESSION_AGE),
                     clear_pending,
+                    set_cookie_at(cfg, RELOGIN_COOKIE, "", 0, "/auth"),
                     set_cookie(cfg, PROJECT_COOKIE, "", 0),
                     set_cookie(cfg, JOIN_COOKIE, "", 0),
                 ]),
@@ -332,7 +338,8 @@ struct CsrfForm {
     _csrf: String,
 }
 
-/// Выход: сессия приложения отзывается, затем — выход из Rauthy (`end_session_endpoint`).
+/// Выход: сессия приложения отзывается, сервер завершает и сессию Rauthy, человек сразу на главной приложения.
+/// Rauthy не подтвердил выход — следующий вход в этом браузере спросит пароль, а не войдёт сам.
 async fn logout(
     State(svc): Svc,
     headers: HeaderMap,
@@ -347,8 +354,13 @@ async fn logout(
     if !same_origin(cfg, &headers) || !ct_eq(&f._csrf, &csrf) {
         return PageError(AppError::Forbidden("CSRF: неверный токен формы".into())).into_response();
     }
-    let to = svc.logout(&raw, &meta).await.ok().flatten().unwrap_or_else(|| "/".into());
-    (AppendHeaders(clear), Redirect::to(&to)).into_response()
+    let done = svc.logout(&raw, &meta).await.unwrap_or(false);
+    let mut resp = (AppendHeaders(clear), Redirect::to("/")).into_response();
+    if !done {
+        let (name, value) = set_cookie_at(cfg, RELOGIN_COOKIE, "1", RELOGIN_SECS, "/auth");
+        resp = (AppendHeaders([(name, value)]), resp).into_response();
+    }
+    resp
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -848,7 +860,7 @@ async fn security_page(
             ip: e.ip.unwrap_or_default(),
         })
         .collect();
-    let account_url = page.config.oidc.as_ref().map(|o| o.account_url.clone()).unwrap_or_default();
+    let account_url = page.config.account_link("/profile/security").unwrap_or_default();
     render(&SecurityPage {
         page,
         devices,

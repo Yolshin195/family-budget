@@ -457,10 +457,11 @@ type SessionRow = (
     Option<String>,
     Option<String>,
     Option<DateTime<Utc>>,
+    Option<String>,
 );
 macro_rules! session_cols {
     () => {
-        "id_hash, user_id, created_at, last_seen_at, expires_at, mfa, ip, user_agent, revoked_at"
+        "id_hash, user_id, created_at, last_seen_at, expires_at, mfa, ip, user_agent, revoked_at, id_token"
     };
 }
 
@@ -475,6 +476,7 @@ fn session(r: SessionRow) -> SessionRecord {
         ip: r.6,
         user_agent: r.7,
         revoked_at: r.8,
+        id_token: r.9,
     }
 }
 
@@ -534,7 +536,7 @@ impl AccessRepository for PostgresProjectRepository {
         sqlx::query(concat!(
             "INSERT INTO fb_sessions (",
             session_cols!(),
-            ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
+            ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
         ))
         .bind(&s.id_hash)
         .bind(s.user_id)
@@ -545,6 +547,7 @@ impl AccessRepository for PostgresProjectRepository {
         .bind(&s.ip)
         .bind(&s.user_agent)
         .bind(s.revoked_at)
+        .bind(&s.id_token)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -584,7 +587,7 @@ impl AccessRepository for PostgresProjectRepository {
 
     async fn revoke_session(&self, user_id: Uuid, id_hash: &str, at: DateTime<Utc>) -> AppResult<bool> {
         let r = sqlx::query(
-            "UPDATE fb_sessions SET revoked_at = $3 WHERE id_hash = $2 AND user_id = $1 AND revoked_at IS NULL",
+            "UPDATE fb_sessions SET revoked_at = $3, id_token = NULL WHERE id_hash = $2 AND user_id = $1 AND revoked_at IS NULL",
         )
         .bind(user_id)
         .bind(id_hash)
@@ -595,7 +598,7 @@ impl AccessRepository for PostgresProjectRepository {
     }
 
     async fn revoke_sessions(&self, user_id: Uuid, keep: Option<&str>, at: DateTime<Utc>) -> AppResult<u64> {
-        let r = sqlx::query("UPDATE fb_sessions SET revoked_at = $3 WHERE user_id = $1 AND revoked_at IS NULL AND id_hash IS DISTINCT FROM $2")
+        let r = sqlx::query("UPDATE fb_sessions SET revoked_at = $3, id_token = NULL WHERE user_id = $1 AND revoked_at IS NULL AND id_hash IS DISTINCT FROM $2")
             .bind(user_id)
             .bind(keep)
             .bind(at)

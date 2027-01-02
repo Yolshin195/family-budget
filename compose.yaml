@@ -54,7 +54,9 @@ services:
       PG_PASSWORD: ${RAUTHY_DB_PASSWORD:-rauthy_dev}
       PG_DB_NAME: rauthy
       PG_TLS: disable
-      # Кэш (Hiqlite) одного узла.
+      # Кэш (Hiqlite) одного узла — в памяти. Кэш на диске переживает перезапуск, и Rauthy возвращает старые темы и
+      # названия клиентов поверх записанных в базу (deploy/rauthy/theme.sql, Client URI в deploy-vds.sh). Сессии — в базе.
+      HQL_CACHE_STORAGE_DISK: "false"
       HQL_NODE_ID: "1"
       HQL_SECRET_RAFT: ${RAUTHY_SECRET_RAFT:-dev-only-raft-secret-0123456789}
       HQL_SECRET_API: ${RAUTHY_SECRET_API:-dev-only-api-secret-0123456789x}
@@ -68,6 +70,8 @@ services:
       BOOTSTRAP_GENERATED_SECRETS_TTL: "0s"
       # Открытая регистрация; второй фактор — 6-значный код по email (ТЗ, разделы 12–13).
       OPEN_USER_REG: "true"
+      # Пароль задан по ссылке без адреса возврата (её прислал администратор) — в приложение, а не в кабинет Rauthy.
+      USER_REG_POST_RESET_REDIRECT_URI: ${APP_BASE_URL:-http://localhost:8080}/auth/login
       OTP_ENABLE: "true"
       OTP_LENGTH: "6"
       OTP_EMAIL_ENABLE: "true"

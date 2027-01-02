@@ -64,6 +64,10 @@ impl MemberDirectory for Arc<FakePeople> {
 /// Rauthy понарошку: код входа = sub пользователя, nonce проверяется как настоящий.
 struct FakeRauthy {
     logins: Mutex<Vec<VerifiedLogin>>,
+    /// ID-токены, по которым завершены сессии Rauthy.
+    ended: Mutex<Vec<String>>,
+    /// Rauthy не отвечает на выход.
+    down: std::sync::atomic::AtomicBool,
 }
 
 #[async_trait]
@@ -71,9 +75,9 @@ impl IdentityProvider for Arc<FakeRauthy> {
     fn enabled(&self) -> bool {
         true
     }
-    async fn authorize(&self, _lang: Lang) -> AppResult<AuthRequest> {
+    async fn authorize(&self, _lang: Lang, force: bool) -> AppResult<AuthRequest> {
         Ok(AuthRequest {
-            url: "https://auth.test/authorize".into(),
+            url: format!("https://auth.test/authorize{}", if force { "?prompt=login" } else { "" }),
             state: "state-1".into(),
             nonce: "nonce-1".into(),
             pkce_verifier: "pkce-1".into(),
@@ -91,8 +95,12 @@ impl IdentityProvider for Arc<FakeRauthy> {
             .cloned()
             .ok_or_else(|| AppError::Forbidden("code".into()))
     }
-    async fn logout_url(&self, post: &str) -> Option<String> {
-        Some(format!("https://auth.test/logout?post_logout_redirect_uri={post}"))
+    async fn end_session(&self, id_token: &str) -> AppResult<()> {
+        if self.down.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(AppError::Unavailable(anyhow::anyhow!("Rauthy")));
+        }
+        self.ended.lock().unwrap().push(id_token.into());
+        Ok(())
     }
     async fn delete_user(&self, _sub: &str) -> AppResult<bool> {
         Ok(true)
@@ -117,6 +125,7 @@ struct Env {
     boot: Arc<FakeBootstrap>,
     purge: Arc<FakePurge>,
     people: Arc<FakePeople>,
+    rauthy: Arc<FakeRauthy>,
 }
 
 fn login(sub: &str, email: &str, name: &str, amr: &[&str]) -> VerifiedLogin {
@@ -126,6 +135,7 @@ fn login(sub: &str, email: &str, name: &str, amr: &[&str]) -> VerifiedLogin {
         name: Some(name.into()),
         picture: None,
         amr: amr.iter().map(|s| s.to_string()).collect(),
+        id_token: Some(format!("id-token:{sub}")),
     }
 }
 
@@ -144,16 +154,18 @@ fn env_with(config: Config) -> Env {
             // Facebook-аккаунт с тем же email, что у «Me», — в Rauthy это другой пользователь (другой sub).
             login("sub-fb", "me@demo.local", "Me via Facebook", &["pwd"]),
         ]),
+        ended: Mutex::default(),
+        down: false.into(),
     });
     let people = Arc::new(FakePeople::default());
     let deps = Deps {
         bootstrap: Arc::new(boot.clone()),
         purge: Arc::new(purge.clone()),
-        identity: Arc::new(rauthy),
+        identity: Arc::new(rauthy.clone()),
         people: Arc::new(people.clone()),
     };
     let svc = ProjectService::new(repo.clone(), repo.clone(), deps, Arc::new(config));
-    Env { svc, repo, boot, purge, people }
+    Env { svc, repo, boot, purge, people, rauthy }
 }
 
 fn pending() -> PendingLogin {
@@ -236,8 +248,12 @@ async fn sessions_are_hashed_revocable_and_logout_everywhere_keeps_current() {
     assert!(e.svc.authenticate(&Credential::Session(other)).await.unwrap().is_none());
     assert!(e.svc.authenticate(&Credential::Session(raw.clone())).await.unwrap().is_some(), "текущая сессия жива");
 
-    let logout = e.svc.logout(&raw, &meta()).await.unwrap();
-    assert!(logout.unwrap().contains("post_logout_redirect_uri"), "выход завершает и сессию Rauthy");
+    assert!(e.svc.logout(&raw, &meta()).await.unwrap(), "Rauthy подтвердил выход");
+    assert_eq!(*e.rauthy.ended.lock().unwrap(), ["id-token:sub-me"], "выход завершает и сессию Rauthy");
+    assert!(
+        e.repo.sessions.lock().unwrap().iter().all(|s| s.id_token.is_none()),
+        "ID-токены завершённых сессий стёрты"
+    );
     assert!(e.svc.authenticate(&Credential::Session(raw)).await.unwrap().is_none());
     assert!(e.svc.authenticate(&Credential::Session("garbage".into())).await.unwrap().is_none());
 }
@@ -783,6 +799,81 @@ async fn newcomer_with_invite_in_next_skips_onboarding() {
     );
     let (_, location, _, _) = public_get(e, "/auth/callback?code=sub-anna&state=state-1", Some(cookie)).await;
     assert_eq!(location, "/onboarding", "без приглашения — онбординг");
+}
+
+// ---------------------------------------------------------------- выход: человек остаётся в приложении
+
+/// «Выйти» из браузера: адрес перехода и все `Set-Cookie`.
+async fn press_logout(app: axum::Router, raw: &str) -> (String, Vec<String>) {
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    let cfg = Config::test();
+    let cookie = format!("{}={raw}", cfg.session_cookie());
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("cookie", cookie.parse().unwrap());
+    let (_, csrf) = kernel::auth::session_csrf(&cfg, &headers).unwrap();
+    let req = Request::builder()
+        .method("POST")
+        .uri("/auth/logout")
+        .header("cookie", cookie)
+        .header("origin", "http://localhost:8080")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(format!("_csrf={csrf}")))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    let all = |name: &str| -> Vec<String> {
+        resp.headers().get_all(name).iter().map(|v| v.to_str().unwrap().to_string()).collect()
+    };
+    (all("location").join(""), all("set-cookie"))
+}
+
+/// Выход никогда не уводит на страницы Rauthy: сессию там завершает сервер.
+#[tokio::test]
+async fn logout_stays_in_app_and_ends_rauthy_session() {
+    let e = env_with(oidc_config());
+    let rauthy = e.rauthy.clone();
+    let (_, raw, _) = signed_up(&e, "sub-me").await;
+    let app = crate::adapters::web::public(Arc::new(e.svc)).layer(axum::Extension(meta()));
+    let (location, cookies) = press_logout(app, &raw).await;
+    assert_eq!(location, "/");
+    assert_eq!(*rauthy.ended.lock().unwrap(), ["id-token:sub-me"]);
+    assert!(cookies.iter().any(|c| c.starts_with("fb_session=;")), "{cookies:?}");
+    assert!(!cookies.iter().any(|c| c.starts_with("fb_relogin")), "{cookies:?}");
+}
+
+/// Rauthy не ответил или ID-токена нет (сессия открыта до обновления): человек всё равно на главной, а следующий
+/// вход спросит пароль — иначе любой за этим компьютером вошёл бы одной кнопкой.
+#[tokio::test]
+async fn unconfirmed_logout_asks_for_password_next_time() {
+    for without_token in [false, true] {
+        let e = env_with(oidc_config());
+        let (_, raw, _) = signed_up(&e, "sub-me").await;
+        if without_token {
+            e.repo.sessions.lock().unwrap().iter_mut().for_each(|s| s.id_token = None);
+        } else {
+            e.rauthy.down.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let app = crate::adapters::web::public(Arc::new(e.svc)).layer(axum::Extension(meta()));
+        let (location, cookies) = press_logout(app, &raw).await;
+        assert_eq!(location, "/");
+        assert!(cookies.iter().any(|c| c.starts_with("fb_relogin=1; Path=/auth;")), "{cookies:?}");
+    }
+    let (_, location, _, _) = public_get(env(), "/auth/login", Some("fb_relogin=1".into())).await;
+    assert_eq!(location, "https://auth.test/authorize?prompt=login");
+    let (_, location, _, _) = public_get(env(), "/auth/login", None).await;
+    assert_eq!(location, "https://auth.test/authorize", "обычный вход пароль заново не требует");
+}
+
+/// Кабинет Rauthy открывается с адресом возврата в приложение.
+#[test]
+fn rauthy_account_link_leads_back() {
+    assert_eq!(
+        oidc_config().account_link("/profile/security").unwrap(),
+        "https://auth.test/auth/v1/account?redirect_uri=http%3A//localhost%3A8080/profile/security"
+    );
+    assert_eq!(Config::test().account_link("/budget"), None, "Rauthy не настроен");
 }
 
 #[test]

@@ -13,8 +13,7 @@ status = "planned"
 Today sign-up and sign-in are handled by an off-the-shelf server, Rauthy. It is reliable, but it has limitations that get in our users' way:
 
 - the sign-in pages and code emails exist only in Russian and English — **there is no Thai**;
-- there are no authenticator app codes (TOTP), only codes by email;
-- after signing out it doesn't always bring you back to the site.
+- there are no authenticator app codes (TOTP), only codes by email.
 
 So we plan our own sign-in service. What we want:
 

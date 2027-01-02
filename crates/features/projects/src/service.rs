@@ -163,9 +163,10 @@ impl ProjectService {
 
     // ------------------------------------------------------------ вход и сессии
 
-    /// Начать вход: адрес Rauthy (code + PKCE S256) и что запомнить в подписанной cookie.
-    pub async fn begin_login(&self, next: &str, lang: Lang) -> AppResult<(String, PendingLogin)> {
-        let r = self.deps.identity.authorize(lang).await?;
+    /// Начать вход: адрес Rauthy (code + PKCE S256) и что запомнить в подписанной cookie. `force` — спросить
+    /// пароль, даже если сессия Rauthy ещё жива (прошлый выход не смог её завершить).
+    pub async fn begin_login(&self, next: &str, lang: Lang, force: bool) -> AppResult<(String, PendingLogin)> {
+        let r = self.deps.identity.authorize(lang, force).await?;
         let pending = PendingLogin {
             state: r.state,
             nonce: r.nonce,
@@ -228,7 +229,7 @@ impl ProjectService {
                 u
             }
         };
-        let raw = self.open_session(user.id, login.mfa(), meta, SESSION_MAX).await?;
+        let raw = self.open_session(user.id, login.mfa(), meta, SESSION_MAX, login.id_token.clone()).await?;
         self.audit(audit_event(
             Some(user.id),
             None,
@@ -248,11 +249,19 @@ impl ProjectService {
         self.audit(audit_event(None, None, action::LOGIN_FAILED, meta, &details)).await;
     }
 
-    async fn open_session(&self, user_id: Uuid, mfa: bool, meta: &RequestMeta, max: Duration) -> AppResult<String> {
+    async fn open_session(
+        &self,
+        user_id: Uuid,
+        mfa: bool,
+        meta: &RequestMeta,
+        max: Duration,
+        id_token: Option<String>,
+    ) -> AppResult<String> {
         let raw = random_token(32);
-        let rec =
+        let mut rec =
             SessionRecord::new(sha256_hex(&raw), user_id, mfa, meta.ip.clone(), meta.user_agent.clone(), Utc::now())
                 .lasting(max);
+        rec.id_token = id_token;
         self.access.insert_session(&rec).await?;
         Ok(raw)
     }
@@ -268,7 +277,7 @@ impl ProjectService {
             .user_by_email(&email)
             .await?
             .ok_or_else(|| AppError::Validation(format!("email: пользователь '{email}' не найден")))?;
-        let raw = self.open_session(user.id, false, meta, SESSION_MAX).await?;
+        let raw = self.open_session(user.id, false, meta, SESSION_MAX, None).await?;
         self.audit(audit_event(Some(user.id), None, action::LOGIN, meta, &[("method", "dev".into())])).await;
         Ok(raw)
     }
@@ -291,22 +300,30 @@ impl ProjectService {
             .next()
             .ok_or_else(|| AppError::NotFound("демо-проект ещё не готов".into()))?;
         // Гость не регистрировался: сессия живёт сутки, а не 30 дней.
-        let raw = self.open_session(guest.id, false, meta, GUEST_SESSION_MAX).await?;
+        let raw = self.open_session(guest.id, false, meta, GUEST_SESSION_MAX, None).await?;
         Ok((raw, project.0.id))
     }
 
-    /// Выход: сессия отзывается; возвращает адрес выхода из Rauthy (если настроен).
-    pub async fn logout(&self, raw: &str, meta: &RequestMeta) -> AppResult<Option<String>> {
+    /// Выход: сессия приложения отзывается, затем завершается сессия Rauthy. Человек остаётся в приложении при
+    /// любом исходе; `false` — сессия Rauthy могла остаться, и следующий вход должен спросить пароль.
+    pub async fn logout(&self, raw: &str, meta: &RequestMeta) -> AppResult<bool> {
         let hash = sha256_hex(raw);
-        if let Some(s) = self.access.session(&hash).await? {
-            self.access.revoke_session(s.user_id, &hash, Utc::now()).await?;
-            self.audit(audit_event(Some(s.user_id), None, action::LOGOUT, meta, &[])).await;
-            // Гость демо не входил через Rauthy — выходить там не из чего.
-            if self.repo.user(s.user_id).await?.is_some_and(|u| u.rauthy_sub.starts_with("demo:")) {
-                return Ok(None);
+        let Some(s) = self.access.session(&hash).await? else { return Ok(true) };
+        self.access.revoke_session(s.user_id, &hash, Utc::now()).await?;
+        self.audit(audit_event(Some(s.user_id), None, action::LOGOUT, meta, &[])).await;
+        // Гость демо не входил через Rauthy — выходить там не из чего.
+        if !self.oidc_enabled() || self.repo.user(s.user_id).await?.is_some_and(|u| u.rauthy_sub.starts_with("demo:")) {
+            return Ok(true);
+        }
+        // Сессия открыта до того, как мы стали хранить ID-токен, или уже отозвана с другого устройства.
+        let Some(id_token) = s.id_token else { return Ok(false) };
+        match self.deps.identity.end_session(&id_token).await {
+            Ok(()) => Ok(true),
+            Err(e) => {
+                eprintln!("выход из Rauthy: {e}");
+                Ok(false)
             }
         }
-        Ok(self.deps.identity.logout_url(&format!("{}/", self.config.base_url)).await)
     }
 
     /// «Выйти везде»: отозвать все сессии, кроме текущей.

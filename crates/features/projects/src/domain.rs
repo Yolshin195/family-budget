@@ -240,6 +240,8 @@ pub struct VerifiedLogin {
     pub picture: Option<String>,
     /// Методы входа из claim `amr` (RFC 8176).
     pub amr: Vec<String>,
+    /// Сам ID-токен: подсказка (`id_token_hint`) для выхода из Rauthy.
+    pub id_token: Option<String>,
 }
 
 impl VerifiedLogin {
@@ -309,6 +311,9 @@ pub struct SessionRecord {
     pub ip: Option<String>,
     pub user_agent: Option<String>,
     pub revoked_at: Option<DateTime<Utc>>,
+    /// ID-токен Rauthy, с которым открыта сессия: нужен, чтобы при выходе завершить и сессию Rauthy.
+    /// Нет — вход был без Rauthy (демо, разработка) или до появления этого поля.
+    pub id_token: Option<String>,
 }
 
 impl SessionRecord {
@@ -330,6 +335,7 @@ impl SessionRecord {
             ip,
             user_agent,
             revoked_at: None,
+            id_token: None,
         }
     }
 
@@ -486,6 +492,7 @@ mod tests {
             name: None,
             picture: None,
             amr: amr.iter().map(|s| s.to_string()).collect(),
+            id_token: None,
         };
         assert!(!l(&["pwd"]).mfa());
         assert!(l(&["pwd", "otp"]).mfa());

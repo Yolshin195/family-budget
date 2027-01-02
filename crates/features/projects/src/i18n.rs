@@ -223,9 +223,9 @@ pub fn dict(key: &str) -> Option<Tr> {
             ("Пароль, 2FA, GitHub и Facebook", "Password, 2FA, GitHub and Facebook", "รหัสผ่าน 2FA GitHub และ Facebook")
         }
         "rauthy_account_hint" => (
-            "Пароль, второй фактор (код по email, passkey) и привязки GitHub и Facebook — в личном кабинете Rauthy. Рекомендуем добавить passkey: код по email не защитит, если взломана сама почта.",
-            "Password, second factor (email code, passkey) and GitHub/Facebook links live in your Rauthy account. We recommend adding a passkey: an email code won't help if the mailbox itself is hacked.",
-            "รหัสผ่าน ปัจจัยที่สอง (รหัสทางอีเมล, passkey) และการเชื่อม GitHub/Facebook อยู่ในบัญชี Rauthy แนะนำให้เพิ่ม passkey เพราะรหัสทางอีเมลไม่ช่วยหากอีเมลถูกเจาะ",
+            "Пароль, второй фактор (код по email, passkey) и привязки GitHub и Facebook — в личном кабинете Rauthy. Рекомендуем добавить passkey: код по email не защитит, если взломана сама почта. Вернуться сюда — кнопка со стрелкой и домиком вверху кабинета.",
+            "Password, second factor (email code, passkey) and GitHub/Facebook links live in your Rauthy account. We recommend adding a passkey: an email code won't help if the mailbox itself is hacked. To come back here, use the button with an arrow and a house at the top of the account page.",
+            "รหัสผ่าน ปัจจัยที่สอง (รหัสทางอีเมล, passkey) และการเชื่อม GitHub/Facebook อยู่ในบัญชี Rauthy แนะนำให้เพิ่ม passkey เพราะรหัสทางอีเมลไม่ช่วยหากอีเมลถูกเจาะ หากต้องการกลับมาที่นี่ ให้กดปุ่มรูปลูกศรและบ้านที่ด้านบนของหน้าบัญชี",
         ),
         "open_rauthy" => ("Открыть кабинет Rauthy", "Open Rauthy account", "เปิดบัญชี Rauthy"),
         "devices" => ("Устройства", "Devices", "อุปกรณ์"),

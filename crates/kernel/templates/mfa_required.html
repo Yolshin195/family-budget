@@ -6,7 +6,7 @@
   <span class="empty-icon"><svg class="icon icon-lg" aria-hidden="true"><use href="{{ page.icon("shield-alert") }}"></use></svg></span>
   <p class="empty-text">{{ page.t("mfa.text") }}</p>
   <div class="empty-actions">
-    {% if let Some(o) = page.config.oidc %}<a class="btn-primary" href="{{ o.account_url }}" rel="noopener">{{ page.t("mfa.enable") }}</a>{% endif %}
+    {% if let Some(url) = page.config.account_link("/budget") %}<a class="btn-primary" href="{{ url }}" rel="noopener">{{ page.t("mfa.enable") }}</a>{% endif %}
     <form method="post" action="/auth/logout"><input type="hidden" name="_csrf" value="{{ page.csrf() }}">
       <button class="btn-secondary">{{ page.t("mfa.relogin") }}</button></form>
   </div>

@@ -113,11 +113,13 @@ pub struct AuthRequest {
 pub trait IdentityProvider: Send + Sync {
     /// Включён ли вход через провайдера (настроен ли Rauthy).
     fn enabled(&self) -> bool;
-    async fn authorize(&self, lang: Lang) -> AppResult<AuthRequest>;
+    /// `force` — спросить пароль, даже если в Rauthy есть действующая сессия (`prompt=login`).
+    async fn authorize(&self, lang: Lang, force: bool) -> AppResult<AuthRequest>;
     /// Обменять код на токены и проверить ID-токен: подпись (JWKS), iss, aud, nonce, срок.
     async fn exchange(&self, code: &str, pkce_verifier: &str, nonce: &str) -> AppResult<VerifiedLogin>;
-    /// Адрес завершения сессии Rauthy (`end_session_endpoint`) с возвратом на `post_logout`.
-    async fn logout_url(&self, post_logout: &str) -> Option<String>;
+    /// Завершить сессию Rauthy, в которой выпущен `id_token` (`end_session_endpoint`, `id_token_hint`).
+    /// Запрос делает сервер: браузер на страницы Rauthy не уходит.
+    async fn end_session(&self, id_token: &str) -> AppResult<()>;
     /// Удалить пользователя в Rauthy (удаление аккаунта). `Ok(false)` — нет API-ключа, удалить вручную.
     async fn delete_user(&self, sub: &str) -> AppResult<bool>;
     /// Издатель токенов (`issuer` из discovery) — для метаданных защищённого ресурса (RFC 9728).

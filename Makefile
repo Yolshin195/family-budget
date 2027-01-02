@@ -19,7 +19,7 @@ HADOLINT   := $(ENGINE) run --rm -i -v "$(CURDIR)/.hadolint.yaml":/.config/hadol
 RUFF       := $(ENGINE) run --rm -v "$(CURDIR)":/io -w /io ghcr.io/astral-sh/ruff:0.16.9
 
 .DEFAULT_GOAL := up
-.PHONY: up down restart logs ps build rebuild clean db dev test lint lint-rust lint-scripts fmt css assets db-roles rauthy-secrets backup restore-check audit site site-check site-serve help
+.PHONY: up down restart logs ps build rebuild clean db dev test lint lint-rust lint-scripts fmt css assets db-roles rauthy-secrets rauthy-theme backup restore-check audit site site-check site-serve help
 
 up: ## Собрать образ и запустить приложение, PostgreSQL и Rauthy в фоне
 	$(COMPOSE) up -d --build
@@ -61,6 +61,10 @@ db-roles: ## Пользователи БД без прав суперпольз�
 
 rauthy-secrets: ## Сгенерированный секрет клиента family-budget и пароли демо-пользователей Rauthy
 	@$(COMPOSE) exec -T rauthy /app/rauthy bootstrap get --format env
+
+rauthy-theme: ## Страницы Rauthy в стиле приложения: цвета, логотип, название (и перезапуск Rauthy)
+	$(COMPOSE) exec -T db psql -U budget -d rauthy -qtA < deploy/rauthy/theme.sql
+	$(COMPOSE) restart rauthy
 
 dev: db ## cargo run локально против PostgreSQL и Rauthy в контейнерах
 	APP_ENV=dev BIND_ADDR=127.0.0.1:$(APP_PORT) DATABASE_URL=postgres://fb_app:$${APP_DB_PASSWORD:-fb_app_dev}@localhost:5432/family_budget cargo run -p family_budget

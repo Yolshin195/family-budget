@@ -40,7 +40,7 @@ impl Oidc {
         self.issuer.trim_end_matches('/')
     }
 
-    /// Схема + хост issuer'а — для CSP `form-action` (переход в Rauthy после POST /auth/logout).
+    /// Схема + хост issuer'а — для CSP `form-action`: форма, отправленная с истёкшей сессией, ведёт на вход в Rauthy.
     pub fn origin(&self) -> String {
         origin_of(&self.issuer)
     }
@@ -179,6 +179,15 @@ impl Config {
 
     pub fn is_prod(&self) -> bool {
         self.env == Env::Prod
+    }
+
+    /// Личный кабинет Rauthy с возвратом на страницу приложения `back` (`/profile/security`). Кнопку возврата Rauthy
+    /// показывает, только если `redirect_uri` начинается с Client URI клиента (docs/deploy-vds.md, шаг 8.2).
+    pub fn account_link(&self, back: &str) -> Option<String> {
+        let o = self.oidc.as_ref()?;
+        let sep = if o.account_url.contains('?') { '&' } else { '?' };
+        let back = crate::web::url_encode(&format!("{}{back}", self.base_url));
+        Some(format!("{}{sep}redirect_uri={back}", o.account_url))
     }
 
     /// Cookie только по HTTPS (`Secure`) и с префиксом `__Host-` — если сайт открыт по https.

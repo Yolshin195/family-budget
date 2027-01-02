@@ -250,6 +250,7 @@ impl AccessRepository for InMemoryProjectRepository {
             .filter(|s| s.user_id == user_id && s.id_hash == id_hash && s.revoked_at.is_none())
         {
             s.revoked_at = Some(at);
+            s.id_token = None;
             n = true;
         }
         Ok(n)
@@ -264,6 +265,7 @@ impl AccessRepository for InMemoryProjectRepository {
             .filter(|s| s.user_id == user_id && s.revoked_at.is_none() && Some(s.id_hash.as_str()) != keep)
         {
             s.revoked_at = Some(at);
+            s.id_token = None;
             n += 1;
         }
         Ok(n)
